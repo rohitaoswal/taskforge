@@ -1,0 +1,19 @@
+# Gradle
+.gradle/
+.gradle-home/
+build/
+**/build/
+
+# IDE and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local configuration and secrets
+.env
+*.env.local
+
+# Logs
+*.log

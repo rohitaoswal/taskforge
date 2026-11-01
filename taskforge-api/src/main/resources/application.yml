@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: taskforge-api
+  datasource:
+    url: ${TASKFORGE_DB_URL:jdbc:postgresql://localhost:5432/taskforge}
+    username: ${TASKFORGE_DB_USERNAME:taskforge}
+    password: ${TASKFORGE_DB_PASSWORD:}
+    hikari:
+      connection-timeout: 3000
+      initialization-fail-timeout: -1
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+
+server:
+  port: ${API_PORT:8080}
+
+taskforge:
+  http:
+    allowed-hosts: ${TASKFORGE_HTTP_ALLOWED_HOSTS:}
+  security:
+    jwt:
+      secret: ${TASKFORGE_JWT_SECRET}
+      expiry-seconds: ${TASKFORGE_JWT_EXPIRY_SECONDS}

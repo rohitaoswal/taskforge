@@ -1,0 +1,12 @@
+package com.taskforge.api.config;
+
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@ConfigurationProperties(prefix = "taskforge.http")
+public record HttpAllowListProperties(List<String> allowedHosts) {
+
+    public HttpAllowListProperties {
+        allowedHosts = allowedHosts == null ? List.of() : List.copyOf(allowedHosts);
+    }
+}
