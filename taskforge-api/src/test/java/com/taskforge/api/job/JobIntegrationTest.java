@@ -504,6 +504,240 @@ class JobIntegrationTest extends PostgresTestSupport {
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
 
+    @Test
+    void keepsNextRunAtCorrectAcrossUpdateEnableDisableAndDelete() throws Exception {
+        AuthSession session = registerAndLogin("schedule-fields@example.com");
+        MvcResult created =
+                createJob(
+                        session.token(),
+                        """
+                        {
+                          "name": "Schedule Fields",
+                          "jobType": "REPORT",
+                          "params": {"reportName": "summary"},
+                          "scheduleKind": "CRON",
+                          "cronExpression": "0 30 2 * * *",
+                          "timeZone": "America/New_York"
+                        }
+                        """);
+        String jobId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        assertEquals(
+                "2026-12-22T07:30:00Z",
+                JsonPath.read(created.getResponse().getContentAsString(), "$.nextRunAt"));
+
+        MvcResult disabled =
+                mockMvc.perform(
+                                post("/api/jobs/{id}/disable", jobId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        assertNull(JsonPath.read(disabled.getResponse().getContentAsString(), "$.nextRunAt"));
+        assertNull(
+                jobRepository.findById(UUID.fromString(jobId)).orElseThrow().getNextRunAt());
+
+        MvcResult enabled =
+                mockMvc.perform(
+                                post("/api/jobs/{id}/enable", jobId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        assertEquals(
+                "2026-12-22T07:30:00Z",
+                JsonPath.read(enabled.getResponse().getContentAsString(), "$.nextRunAt"));
+
+        MvcResult updated =
+                mockMvc.perform(
+                                put("/api/jobs/{id}", jobId)
+                                        .header("Authorization", bearer(session.token()))
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                """
+                                                {
+                                                  "name": "Schedule Fields",
+                                                  "jobType": "REPORT",
+                                                  "params": {"reportName": "summary"},
+                                                  "scheduleKind": "CRON",
+                                                  "cronExpression": "0 0 * * * *",
+                                                  "timeZone": "UTC",
+                                                  "version": 2
+                                                }
+                                                """))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        String updatedBody = updated.getResponse().getContentAsString();
+        assertEquals(
+                "2026-12-21T11:00:00Z",
+                JsonPath.read(updatedBody, "$.nextRunAt"));
+        int versionAfterUpdate = ((Number) JsonPath.read(updatedBody, "$.version")).intValue();
+
+        mockMvc.perform(
+                        post("/api/jobs/{id}/disable", jobId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isOk());
+
+        MvcResult updatedWhileDisabled =
+                mockMvc.perform(
+                                put("/api/jobs/{id}", jobId)
+                                        .header("Authorization", bearer(session.token()))
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                """
+                                                {
+                                                  "name": "Schedule Fields",
+                                                  "jobType": "REPORT",
+                                                  "params": {"reportName": "summary"},
+                                                  "scheduleKind": "CRON",
+                                                  "cronExpression": "0 15 * * * *",
+                                                  "timeZone": "UTC",
+                                                  "version": %d
+                                                }
+                                                """
+                                                        .formatted(versionAfterUpdate + 1)))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        assertNull(
+                JsonPath.read(
+                        updatedWhileDisabled.getResponse().getContentAsString(),
+                        "$.nextRunAt"));
+
+        MvcResult reenabled =
+                mockMvc.perform(
+                                post("/api/jobs/{id}/enable", jobId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        assertEquals(
+                "2026-12-21T10:15:00Z",
+                JsonPath.read(reenabled.getResponse().getContentAsString(), "$.nextRunAt"));
+
+        mockMvc.perform(
+                        delete("/api/jobs/{id}", jobId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isNoContent());
+        assertNull(
+                jobRepository.findById(UUID.fromString(jobId)).orElseThrow().getNextRunAt());
+
+        MvcResult manual =
+                createJob(session.token(), reportManualJson("Manual Schedule Fields"));
+        String manualId = JsonPath.read(manual.getResponse().getContentAsString(), "$.id");
+        MvcResult manualEnabled =
+                mockMvc.perform(
+                                post("/api/jobs/{id}/enable", manualId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        assertNull(
+                JsonPath.read(manualEnabled.getResponse().getContentAsString(), "$.nextRunAt"));
+
+        MvcResult once =
+                createJob(
+                        session.token(),
+                        """
+                        {
+                          "name": "Once Schedule Fields",
+                          "jobType": "REPORT",
+                          "params": {"reportName": "summary"},
+                          "scheduleKind": "ONCE",
+                          "oneTimeAt": "2026-12-21T11:00:00Z",
+                          "timeZone": "UTC"
+                        }
+                        """);
+        String onceId = JsonPath.read(once.getResponse().getContentAsString(), "$.id");
+        mockMvc.perform(
+                        post("/api/jobs/{id}/disable", onceId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isOk());
+        MvcResult onceEnabled =
+                mockMvc.perform(
+                                post("/api/jobs/{id}/enable", onceId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        assertEquals(
+                "2026-12-21T11:00:00Z",
+                JsonPath.read(onceEnabled.getResponse().getContentAsString(), "$.nextRunAt"));
+    }
+
+    @Test
+    void previewsUpcomingRunTimesWithACappedCount() throws Exception {
+        AuthSession session = registerAndLogin("preview@example.com");
+        MvcResult created =
+                createJob(
+                        session.token(),
+                        """
+                        {
+                          "name": "Preview Job",
+                          "jobType": "REPORT",
+                          "params": {"reportName": "summary"},
+                          "scheduleKind": "CRON",
+                          "cronExpression": "0 0 * * * *",
+                          "timeZone": "UTC"
+                        }
+                        """);
+        String jobId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(
+                        get("/api/jobs/{id}/schedule-preview", jobId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scheduleKind").value("CRON"))
+                .andExpect(jsonPath("$.nextRunTimes.length()").value(5))
+                .andExpect(jsonPath("$.nextRunTimes[0]").value("2026-12-21T11:00:00Z"))
+                .andExpect(jsonPath("$.nextRunTimes[4]").value("2026-12-21T15:00:00Z"));
+
+        mockMvc.perform(
+                        get("/api/jobs/{id}/schedule-preview", jobId)
+                                .param("count", "25")
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextRunTimes.length()").value(20));
+
+        mockMvc.perform(
+                        get("/api/jobs/{id}/schedule-preview", jobId)
+                                .param("count", "0")
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_PREVIEW_COUNT"));
+
+        mockMvc.perform(get("/api/jobs/{id}/schedule-preview", jobId))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(
+                        get("/api/jobs/{id}/schedule-preview", UUID.randomUUID())
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isNotFound());
+
+        MvcResult manual =
+                createJob(session.token(), reportManualJson("Preview Manual"));
+        String manualId = JsonPath.read(manual.getResponse().getContentAsString(), "$.id");
+        mockMvc.perform(
+                        get("/api/jobs/{id}/schedule-preview", manualId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextRunTimes.length()").value(0));
+
+        MvcResult once =
+                createJob(
+                        session.token(),
+                        """
+                        {
+                          "name": "Preview Once",
+                          "jobType": "REPORT",
+                          "params": {"reportName": "summary"},
+                          "scheduleKind": "ONCE",
+                          "oneTimeAt": "2026-12-21T11:00:00Z",
+                          "timeZone": "UTC"
+                        }
+                        """);
+        String onceId = JsonPath.read(once.getResponse().getContentAsString(), "$.id");
+        mockMvc.perform(
+                        get("/api/jobs/{id}/schedule-preview", onceId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextRunTimes.length()").value(1))
+                .andExpect(jsonPath("$.nextRunTimes[0]").value("2026-12-21T11:00:00Z"));
+    }
+
     private Callable<Integer> updateAfterLatch(
             CountDownLatch start, String jobId, String token, String body) {
         return () -> {

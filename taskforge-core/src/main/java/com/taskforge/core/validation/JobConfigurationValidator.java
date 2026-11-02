@@ -2,11 +2,11 @@ package com.taskforge.core.validation;
 
 import com.taskforge.core.model.JobType;
 import com.taskforge.core.model.ScheduleKind;
+import com.taskforge.core.scheduling.CronNextRunCalculator;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -204,17 +204,18 @@ public final class JobConfigurationValidator {
                     yield null;
                 }
                 try {
-                    CronExpression parsed = CronExpression.parse(cronExpression);
+                    CronExpression.parse(cronExpression);
                     if (zone == null) {
                         yield null;
                     }
-                    ZonedDateTime next =
-                            parsed.next(ZonedDateTime.ofInstant(now, zone));
+                    Instant next =
+                            CronNextRunCalculator.nextCronAfter(
+                                    cronExpression, zone.getId(), now);
                     if (next == null) {
                         errors.put("cronExpression", "Cron expression has no future occurrence");
                         yield null;
                     }
-                    yield next.toInstant();
+                    yield next;
                 } catch (IllegalArgumentException exception) {
                     errors.put("cronExpression", "Cron expression is not valid");
                     yield null;

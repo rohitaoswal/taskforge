@@ -5,6 +5,7 @@ import com.taskforge.api.job.dto.CreateJobRequest;
 import com.taskforge.api.job.dto.JobResponse;
 import com.taskforge.api.job.dto.JobRunResponse;
 import com.taskforge.api.job.dto.PageResponse;
+import com.taskforge.api.job.dto.SchedulePreviewResponse;
 import com.taskforge.api.job.dto.UpdateJobRequest;
 import com.taskforge.api.job.service.JobService;
 import jakarta.validation.Valid;
@@ -83,5 +84,11 @@ public class JobController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     public JobRunResponse trigger(@PathVariable UUID id) {
         return jobService.trigger(id);
+    }
+
+    @GetMapping("/{id}/schedule-preview")
+    public SchedulePreviewResponse preview(
+            @PathVariable UUID id, @RequestParam(defaultValue = "5") int count) {
+        return jobService.preview(id, count);
     }
 }

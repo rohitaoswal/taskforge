@@ -150,23 +150,31 @@ public class Job {
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt must not be null");
     }
 
-    public void enable(UUID updatedBy, Instant updatedAt) {
+    public void enable(UUID updatedBy, Instant updatedAt, Instant nextRunAt) {
         this.enabled = true;
+        this.nextRunAt = nextRunAt;
         this.updatedBy = Objects.requireNonNull(updatedBy, "updatedBy must not be null");
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt must not be null");
     }
 
     public void disable(UUID updatedBy, Instant updatedAt) {
         this.enabled = false;
+        this.nextRunAt = null;
         this.updatedBy = Objects.requireNonNull(updatedBy, "updatedBy must not be null");
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt must not be null");
     }
 
     public void softDelete(UUID updatedBy, Instant deletedAt) {
         this.enabled = false;
+        this.nextRunAt = null;
         this.updatedBy = Objects.requireNonNull(updatedBy, "updatedBy must not be null");
         this.updatedAt = Objects.requireNonNull(deletedAt, "deletedAt must not be null");
         this.deletedAt = deletedAt;
+    }
+
+    public void reschedule(Instant nextRunAt, Instant updatedAt) {
+        this.nextRunAt = nextRunAt;
+        this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt must not be null");
     }
 
     private static Map<String, Object> copyParams(Map<String, Object> params) {

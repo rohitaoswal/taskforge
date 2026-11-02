@@ -6,11 +6,13 @@ import com.taskforge.api.job.dto.CreateJobRequest;
 import com.taskforge.api.job.dto.JobResponse;
 import com.taskforge.api.job.dto.JobRunResponse;
 import com.taskforge.api.job.dto.PageResponse;
+import com.taskforge.api.job.dto.SchedulePreviewResponse;
 import com.taskforge.api.job.dto.UpdateJobRequest;
 import com.taskforge.core.model.Job;
 import com.taskforge.core.model.JobRun;
 import com.taskforge.core.repository.JobRepository;
 import com.taskforge.core.repository.JobRunRepository;
+import com.taskforge.core.scheduling.CronNextRunCalculator;
 import com.taskforge.core.validation.JobConfigurationValidator;
 import com.taskforge.core.validation.SecretRedactor;
 import com.taskforge.core.validation.ValidatedJobConfiguration;
@@ -40,6 +42,7 @@ public class JobService {
     private final JobRunRepository jobRunRepository;
     private final JobConfigurationValidator configurationValidator;
     private final SecretRedactor secretRedactor;
+    private final CronNextRunCalculator cronNextRunCalculator;
     private final Clock clock;
 
     public JobService(
@@ -47,11 +50,13 @@ public class JobService {
             JobRunRepository jobRunRepository,
             JobConfigurationValidator configurationValidator,
             SecretRedactor secretRedactor,
+            CronNextRunCalculator cronNextRunCalculator,
             Clock clock) {
         this.jobRepository = jobRepository;
         this.jobRunRepository = jobRunRepository;
         this.configurationValidator = configurationValidator;
         this.secretRedactor = secretRedactor;
+        this.cronNextRunCalculator = cronNextRunCalculator;
         this.clock = clock;
     }
 
@@ -72,6 +77,13 @@ public class JobService {
         if (jobRepository.existsByDeletedAtIsNullAndNameIgnoreCase(name)) {
             throw duplicateName();
         }
+        Instant nextRunAt =
+                cronNextRunCalculator.nextRunAt(
+                        configuration.scheduleKind(),
+                        configuration.cronExpression(),
+                        configuration.oneTimeAt(),
+                        configuration.timeZone(),
+                        now);
         Job job =
                 new Job(
                         UUID.randomUUID(),
@@ -87,7 +99,7 @@ public class JobService {
                         valueOrDefault(
                                 request.retryBackoffSeconds(), DEFAULT_RETRY_BACKOFF_SECONDS),
                         valueOrDefault(request.timeoutSeconds(), DEFAULT_TIMEOUT_SECONDS),
-                        configuration.nextRunAt(),
+                        nextRunAt,
                         currentUser.id(),
                         now);
         try {
@@ -150,7 +162,17 @@ public class JobService {
                         request.timeZone(),
                         now,
                         scheduleChanged);
-        Instant nextRunAt = scheduleChanged ? configuration.nextRunAt() : job.getNextRunAt();
+        Instant nextRunAt =
+                !job.isEnabled()
+                        ? null
+                        : scheduleChanged
+                                ? cronNextRunCalculator.nextRunAt(
+                                        configuration.scheduleKind(),
+                                        configuration.cronExpression(),
+                                        configuration.oneTimeAt(),
+                                        configuration.timeZone(),
+                                        now)
+                                : job.getNextRunAt();
         job.updateConfiguration(
                 name,
                 configuration.jobType(),
@@ -176,7 +198,15 @@ public class JobService {
     @Transactional
     public JobResponse enable(UUID id, AuthenticatedUser currentUser) {
         Job job = findActiveJobForUpdate(id);
-        job.enable(currentUser.id(), clock.instant());
+        Instant now = clock.instant();
+        Instant nextRunAt =
+                cronNextRunCalculator.nextRunAt(
+                        job.getScheduleKind(),
+                        job.getCronExpression(),
+                        job.getOneTimeAt(),
+                        job.getTimeZone(),
+                        now);
+        job.enable(currentUser.id(), now, nextRunAt);
         jobRepository.saveAndFlush(job);
         return JobResponse.from(job, secretRedactor);
     }
@@ -194,6 +224,27 @@ public class JobService {
         Job job = findActiveJobForUpdate(id);
         job.softDelete(currentUser.id(), clock.instant());
         jobRepository.saveAndFlush(job);
+    }
+
+    @Transactional(readOnly = true)
+    public SchedulePreviewResponse preview(UUID id, int requestedCount) {
+        if (requestedCount < 1) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_PREVIEW_COUNT",
+                    "Preview count must be at least 1");
+        }
+        int count = Math.min(requestedCount, CronNextRunCalculator.MAX_PREVIEW_COUNT);
+        Job job = findActiveJob(id);
+        List<Instant> nextRunTimes =
+                cronNextRunCalculator.preview(
+                        job.getScheduleKind(),
+                        job.getCronExpression(),
+                        job.getOneTimeAt(),
+                        job.getTimeZone(),
+                        count);
+        return new SchedulePreviewResponse(
+                job.getId(), job.getScheduleKind(), job.getTimeZone(), nextRunTimes);
     }
 
     @Transactional
