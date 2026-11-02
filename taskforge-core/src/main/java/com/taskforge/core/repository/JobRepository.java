@@ -2,6 +2,8 @@ package com.taskforge.core.repository;
 
 import com.taskforge.core.model.Job;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -28,4 +30,21 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
     boolean existsByDeletedAtIsNullAndNameIgnoreCase(String name);
 
     boolean existsByDeletedAtIsNullAndNameIgnoreCaseAndIdNot(String name, UUID id);
+
+    @Query(
+            value =
+                    """
+                    SELECT * FROM job
+                    WHERE enabled = TRUE
+                      AND deleted_at IS NULL
+                      AND next_run_at IS NOT NULL
+                      AND next_run_at <= :referenceInstant
+                    ORDER BY next_run_at, id
+                    LIMIT :batchSize
+                    FOR UPDATE SKIP LOCKED
+                    """,
+            nativeQuery = true)
+    List<Job> findDueJobsForMaterialization(
+            @Param("referenceInstant") Instant referenceInstant,
+            @Param("batchSize") int batchSize);
 }

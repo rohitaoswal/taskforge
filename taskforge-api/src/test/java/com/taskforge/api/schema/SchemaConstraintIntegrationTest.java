@@ -2,6 +2,7 @@ package com.taskforge.api.schema;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.taskforge.api.support.PostgresTestSupport;
@@ -9,8 +10,10 @@ import com.taskforge.core.model.AttemptStatus;
 import com.taskforge.core.model.JobRunAttempt;
 import com.taskforge.core.model.LogLevel;
 import com.taskforge.core.model.RunLog;
+import com.taskforge.core.model.Worker;
 import com.taskforge.core.repository.JobRunAttemptRepository;
 import com.taskforge.core.repository.RunLogRepository;
+import com.taskforge.core.repository.WorkerRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -38,6 +41,9 @@ class SchemaConstraintIntegrationTest extends PostgresTestSupport {
 
     @Autowired
     private RunLogRepository logRepository;
+
+    @Autowired
+    private WorkerRepository workerRepository;
 
     @BeforeEach
     void cleanDatabase() {
@@ -195,6 +201,20 @@ class SchemaConstraintIntegrationTest extends PostgresTestSupport {
                         .map(RunLog::getId)
                         .toList());
         assertEquals(2, logRepository.findByRunIdOrderByIdAsc(runId).size());
+    }
+
+    @Test
+    void persistsAndReadsWorkerThroughCoreRepository() {
+        UUID workerId = UUID.randomUUID();
+        workerRepository.saveAndFlush(
+                Worker.started(workerId, "host-a", 4321, "0.1.0", T));
+
+        Worker loaded = workerRepository.findById(workerId).orElseThrow();
+        assertEquals("host-a", loaded.getHostname());
+        assertEquals(4321, loaded.getPid());
+        assertEquals("0.1.0", loaded.getVersion());
+        assertEquals(T, loaded.getLastHeartbeatAt());
+        assertNull(loaded.getStoppedAt());
     }
 
     private void deleteAllRows() {

@@ -114,7 +114,7 @@ public final class CronNextRunCalculator {
                 seed = nextLocal;
             }
         }
-        return null;
+        throw new IllegalStateException("Could not resolve the next cron occurrence");
     }
 
     private static LocalDateTime overlapLocalEndAt(ZoneId zone, Instant referenceInstant) {

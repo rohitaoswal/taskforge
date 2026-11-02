@@ -26,5 +26,6 @@ public abstract class PostgresTestSupport {
         registry.add(
                 "taskforge.http.allowed-hosts",
                 () -> "api.example.com,.allowed.example.com,example.com");
+        registry.add("taskforge.scheduler.tick-enabled", () -> "false");
     }
 }
