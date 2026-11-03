@@ -18,6 +18,11 @@ dependencies {
     implementation(libs.spring.boot.starter.flyway)
     runtimeOnly(libs.postgresql)
     runtimeOnly(libs.flyway.database.postgresql)
+
+    testImplementation(libs.spring.boot.starter.webmvc.test)
+    testImplementation(libs.testcontainers.postgresql)
+    testImplementation(libs.testcontainers.junit.jupiter)
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 tasks.test {
