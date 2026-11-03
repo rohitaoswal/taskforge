@@ -147,32 +147,36 @@ class RunMaterializerIntegrationTest extends PostgresTestSupport {
     }
 
     @Test
-    void skipsCronMisfiresOlderThanGraceWithoutCreatingABacklog() {
+    void longDowntimeProducesExactlyOneRunNotZeroOrABacklog() {
         Job job =
                 createJob(
-                        "misfire-cron",
+                        "long-downtime-cron",
                         ScheduleKind.CRON,
-                        "0 0 * * * *",
+                        "* * * * * *",
                         null,
                         "UTC",
                         NOW.minus(Duration.ofMinutes(5)),
                         true);
 
         assertEquals(
-                new MaterializationOutcome(1, 0),
+                new MaterializationOutcome(1, 1),
                 runMaterializer.materializeDueJobs(100));
-        assertTrue(runsFor(job.getId()).isEmpty());
+        List<JobRun> runs = runsFor(job.getId());
+        assertEquals(1, runs.size());
+        assertEquals(NOW.minus(Duration.ofMinutes(5)), runs.getFirst().getScheduledFor());
         Job reloaded = jobRepository.findById(job.getId()).orElseThrow();
-        assertEquals(Instant.parse("2026-12-21T11:00:00Z"), reloaded.getNextRunAt());
+        assertEquals(NOW.plusSeconds(1), reloaded.getNextRunAt());
 
-        clock.set(NOW.plus(Duration.ofMinutes(10)));
         assertEquals(
                 new MaterializationOutcome(0, 0),
                 runMaterializer.materializeDueJobs(100));
-        assertTrue(runsFor(job.getId()).isEmpty());
-        assertTrue(
-                jobRepository.findById(job.getId()).orElseThrow().getNextRunAt().isAfter(
-                        NOW.plus(Duration.ofMinutes(10))));
+        assertEquals(1, runsFor(job.getId()).size());
+
+        clock.set(NOW.plus(Duration.ofMinutes(10)));
+        assertEquals(
+                new MaterializationOutcome(1, 1),
+                runMaterializer.materializeDueJobs(100));
+        assertEquals(2, runsFor(job.getId()).size());
     }
 
     @Test

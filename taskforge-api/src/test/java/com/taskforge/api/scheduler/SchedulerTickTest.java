@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.lang.reflect.Method;
-import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;
 
@@ -21,18 +20,14 @@ class SchedulerTickTest {
 
     @Test
     void propertiesDefaultAndValidateSchedulerTuning() {
-        SchedulerProperties defaults = new SchedulerProperties(null, null);
-        assertEquals(Duration.ofSeconds(10), defaults.misfireGrace());
+        SchedulerProperties defaults = new SchedulerProperties(null);
         assertEquals(100, defaults.batchSize());
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new SchedulerProperties(Duration.ofSeconds(-1), 10));
+                () -> new SchedulerProperties(0));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new SchedulerProperties(Duration.ZERO, 0));
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> new SchedulerProperties(Duration.ZERO, 1001));
+                () -> new SchedulerProperties(1001));
     }
 }

@@ -5,7 +5,6 @@ import com.taskforge.core.model.ScheduleKind;
 import com.taskforge.core.repository.JobRepository;
 import com.taskforge.core.repository.JobRunRepository;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -18,14 +17,12 @@ public class RunMaterializer {
     private final JobRunRepository jobRunRepository;
     private final CronNextRunCalculator nextRunCalculator;
     private final Clock clock;
-    private final Duration misfireGrace;
 
     public RunMaterializer(
             JobRepository jobRepository,
             JobRunRepository jobRunRepository,
             CronNextRunCalculator nextRunCalculator,
-            Clock clock,
-            Duration misfireGrace) {
+            Clock clock) {
         this.jobRepository = Objects.requireNonNull(jobRepository, "jobRepository must not be null");
         this.jobRunRepository =
                 Objects.requireNonNull(jobRunRepository, "jobRunRepository must not be null");
@@ -33,10 +30,6 @@ public class RunMaterializer {
                 Objects.requireNonNull(
                         nextRunCalculator, "nextRunCalculator must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
-        this.misfireGrace = Objects.requireNonNull(misfireGrace, "misfireGrace must not be null");
-        if (misfireGrace.isNegative()) {
-            throw new IllegalArgumentException("misfireGrace must not be negative");
-        }
     }
 
     @Transactional
@@ -66,16 +59,14 @@ public class RunMaterializer {
                 }
                 case CRON -> {
                     Instant scheduledFor = job.getNextRunAt();
-                    if (!scheduledFor.isBefore(referenceInstant.minus(misfireGrace))) {
-                        runsCreated +=
-                                jobRunRepository.insertScheduledRunIfAbsent(
-                                        UUID.randomUUID(),
-                                        job.getId(),
-                                        scheduledFor,
-                                        job.getMaxAttempts(),
-                                        referenceInstant,
-                                        referenceInstant);
-                    }
+                    runsCreated +=
+                            jobRunRepository.insertScheduledRunIfAbsent(
+                                    UUID.randomUUID(),
+                                    job.getId(),
+                                    scheduledFor,
+                                    job.getMaxAttempts(),
+                                    referenceInstant,
+                                    referenceInstant);
                     Instant nextRunAt =
                             nextRunCalculator
                                     .nextAfter(

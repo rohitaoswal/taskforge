@@ -25,13 +25,11 @@ public class SchedulerConfig {
             JobRepository jobRepository,
             JobRunRepository jobRunRepository,
             CronNextRunCalculator cronNextRunCalculator,
-            Clock clock,
-            SchedulerProperties schedulerProperties) {
+            Clock clock) {
         return new RunMaterializer(
                 jobRepository,
                 jobRunRepository,
                 cronNextRunCalculator,
-                clock,
-                schedulerProperties.misfireGrace());
+                clock);
     }
 }
