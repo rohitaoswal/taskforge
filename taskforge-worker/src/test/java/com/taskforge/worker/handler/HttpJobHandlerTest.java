@@ -1,0 +1,214 @@
+package com.taskforge.worker.handler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.taskforge.core.execution.JobExecutionException;
+import com.taskforge.core.execution.JobExecutionContext;
+import com.taskforge.core.execution.JobExecutionResult;
+import com.taskforge.core.model.JobType;
+import com.taskforge.core.validation.HttpAllowListPolicy;
+import com.taskforge.worker.execution.BufferedJobLogger;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class HttpJobHandlerTest {
+
+    private static HttpServer server;
+    private static int port;
+    private static final AtomicInteger okHits = new AtomicInteger();
+    private static final AtomicReference<String> lastMethod = new AtomicReference<>();
+    private static final AtomicReference<String> lastBody = new AtomicReference<>();
+    private static final AtomicReference<String> lastCustomHeader = new AtomicReference<>();
+    private static final AtomicReference<String> lastIdempotencyKey = new AtomicReference<>();
+    private static final AtomicReference<String> lastJobIdHeader = new AtomicReference<>();
+    private static final AtomicReference<String> lastAttemptHeader = new AtomicReference<>();
+
+    private HttpJobHandler handler;
+
+    @BeforeAll
+    static void startServer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/ok", exchange -> respondOk(exchange));
+        server.createContext("/fail", exchange -> respond(exchange, 503, "unavailable"));
+        server.createContext(
+                "/slow",
+                exchange -> {
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                    }
+                    respond(exchange, 200, "late");
+                });
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.start();
+        port = server.getAddress().getPort();
+    }
+
+    @AfterAll
+    static void stopServer() {
+        server.stop(0);
+    }
+
+    @BeforeEach
+    void reset() {
+        handler = new HttpJobHandler(new HttpAllowListPolicy(List.of("127.0.0.1")));
+        okHits.set(0);
+        lastMethod.set(null);
+        lastBody.set(null);
+        lastCustomHeader.set(null);
+        lastIdempotencyKey.set(null);
+        lastJobIdHeader.set(null);
+        lastAttemptHeader.set(null);
+    }
+
+    @Test
+    void successfulGetReturnsStatusAndBody() throws Exception {
+        JobExecutionContext context = context(url("/ok"), Map.of());
+
+        JobExecutionResult result = handler.execute(context);
+
+        assertEquals("HTTP 200", result.summary());
+        assertEquals("hello", result.output());
+        assertEquals(1, okHits.get());
+        assertEquals(context.runId().toString(), lastIdempotencyKey.get());
+        assertEquals(context.jobId().toString(), lastJobIdHeader.get());
+        assertEquals("2", lastAttemptHeader.get());
+    }
+
+    @Test
+    void postSendsBodyAndConfiguredHeaders() throws Exception {
+        JobExecutionContext context =
+                context(
+                        url("/ok"),
+                        Map.of(
+                                "method", "POST",
+                                "headers", Map.of("X-Custom", "yes"),
+                                "body", "payload"));
+
+        JobExecutionResult result = handler.execute(context);
+
+        assertEquals("HTTP 200", result.summary());
+        assertEquals("POST", lastMethod.get());
+        assertEquals("payload", lastBody.get());
+        assertEquals("yes", lastCustomHeader.get());
+    }
+
+    @Test
+    void non2xxResponseFailsTheAttempt() {
+        JobExecutionContext context = context(url("/fail"), Map.of());
+
+        JobExecutionException exception =
+                assertThrows(JobExecutionException.class, () -> handler.execute(context));
+
+        assertTrue(exception.getMessage().contains("status 503"));
+    }
+
+    @Test
+    void slowResponseTimesOutWithinJobTimeout() {
+        JobExecutionContext context = context(url("/slow"), Map.of(), 1);
+
+        JobExecutionException exception =
+                assertThrows(JobExecutionException.class, () -> handler.execute(context));
+
+        assertTrue(exception.getMessage().contains("timed out"));
+    }
+
+    @Test
+    void connectionFailureFailsTheAttempt() throws Exception {
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        JobExecutionContext context =
+                context(
+                        "http://127.0.0.1:" + closedPort + "/unreachable?token=world-secret",
+                        Map.of());
+
+        JobExecutionException exception =
+                assertThrows(JobExecutionException.class, () -> handler.execute(context));
+
+        assertTrue(exception.getMessage().contains("HTTP request failed"));
+    }
+
+    @Test
+    void hostNotAllowListedIsRejectedBeforeConnecting() {
+        HttpJobHandler strictHandler = new HttpJobHandler(new HttpAllowListPolicy(List.of()));
+        JobExecutionContext context = context(url("/ok"), Map.of());
+
+        JobExecutionException exception =
+                assertThrows(JobExecutionException.class, () -> strictHandler.execute(context));
+
+        assertTrue(exception.getMessage().contains("not allow-listed"));
+        assertEquals(0, okHits.get());
+    }
+
+    @Test
+    void unsupportedMethodFails() {
+        JobExecutionContext context = context(url("/ok"), Map.of("method", "TRACE"));
+
+        JobExecutionException exception =
+                assertThrows(JobExecutionException.class, () -> handler.execute(context));
+
+        assertTrue(exception.getMessage().contains("not supported"));
+    }
+
+    private static String url(String path) {
+        return "http://127.0.0.1:" + port + path;
+    }
+
+    private static JobExecutionContext context(String url, Map<String, Object> extraParams) {
+        return context(url, extraParams, 5);
+    }
+
+    private static JobExecutionContext context(
+            String url, Map<String, Object> extraParams, int timeoutSeconds) {
+        Map<String, Object> params = new java.util.LinkedHashMap<>(extraParams);
+        params.put("url", url);
+        return new JobExecutionContext(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                2,
+                JobType.HTTP,
+                params,
+                timeoutSeconds,
+                new BufferedJobLogger(Clock.systemUTC()));
+    }
+
+    private static void respondOk(HttpExchange exchange) throws IOException {
+        okHits.incrementAndGet();
+        lastMethod.set(exchange.getRequestMethod());
+        lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        lastCustomHeader.set(exchange.getRequestHeaders().getFirst("X-Custom"));
+        lastIdempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+        lastJobIdHeader.set(exchange.getRequestHeaders().getFirst("X-TaskForge-Job-Id"));
+        lastAttemptHeader.set(exchange.getRequestHeaders().getFirst("X-TaskForge-Attempt-No"));
+        respond(exchange, 200, "hello");
+    }
+
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(bytes);
+        }
+    }
+}

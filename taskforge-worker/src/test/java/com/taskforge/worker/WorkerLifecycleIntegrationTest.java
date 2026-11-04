@@ -8,12 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.taskforge.core.model.Worker;
+import com.taskforge.core.persistence.RunClaimer;
 import com.taskforge.core.persistence.RunLeaseRenewer;
 import com.taskforge.core.persistence.WorkerRegistry;
 import com.taskforge.core.repository.WorkerRepository;
 import com.taskforge.worker.config.WorkerIdentity;
 import com.taskforge.worker.config.WorkerProperties;
 import com.taskforge.worker.execution.ClaimRegistry;
+import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.heartbeat.HeartbeatService;
 import com.taskforge.worker.support.Await;
 import com.taskforge.worker.support.MutableClock;
@@ -46,6 +48,12 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
 
     @Autowired
     private ClaimRegistry claimRegistry;
+
+    @Autowired
+    private RunClaimer runClaimer;
+
+    @Autowired
+    private RunExecutionService runExecutionService;
 
     @Autowired
     private MutableClock clock;
@@ -124,7 +132,15 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
                 new HeartbeatService(
                         workerRegistry, leaseRenewer, claimRegistry, identity, properties, clock);
         WorkerRuntime runtime =
-                new WorkerRuntime(properties, identity, workerRegistry, heartbeatService, clock);
+                new WorkerRuntime(
+                        properties,
+                        identity,
+                        workerRegistry,
+                        heartbeatService,
+                        runClaimer,
+                        runExecutionService,
+                        claimRegistry,
+                        clock);
 
         runtime.start();
         try {
