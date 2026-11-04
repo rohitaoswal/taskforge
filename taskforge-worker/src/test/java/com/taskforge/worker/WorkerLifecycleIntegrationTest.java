@@ -8,10 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.taskforge.core.model.Worker;
+import com.taskforge.core.persistence.RunLeaseRenewer;
 import com.taskforge.core.persistence.WorkerRegistry;
 import com.taskforge.core.repository.WorkerRepository;
 import com.taskforge.worker.config.WorkerIdentity;
 import com.taskforge.worker.config.WorkerProperties;
+import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.heartbeat.HeartbeatService;
 import com.taskforge.worker.support.Await;
 import com.taskforge.worker.support.MutableClock;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @Import(MutableClockConfig.class)
@@ -39,11 +42,25 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
     private WorkerRepository workerRepository;
 
     @Autowired
+    private RunLeaseRenewer leaseRenewer;
+
+    @Autowired
+    private ClaimRegistry claimRegistry;
+
+    @Autowired
     private MutableClock clock;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @BeforeEach
     void cleanWorkers() {
-        workerRepository.deleteAll();
+        jdbc.update("DELETE FROM run_log");
+        jdbc.update("DELETE FROM job_run_attempt");
+        jdbc.update("DELETE FROM job_run");
+        jdbc.update("DELETE FROM job");
+        jdbc.update("DELETE FROM worker");
+        jdbc.update("DELETE FROM app_user");
         clock.set(NOW);
     }
 
@@ -104,7 +121,8 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
         WorkerIdentity identity =
                 new WorkerIdentity(UUID.randomUUID(), "runtime-host", 999, "test");
         HeartbeatService heartbeatService =
-                new HeartbeatService(workerRegistry, identity, properties, clock);
+                new HeartbeatService(
+                        workerRegistry, leaseRenewer, claimRegistry, identity, properties, clock);
         WorkerRuntime runtime =
                 new WorkerRuntime(properties, identity, workerRegistry, heartbeatService, clock);
 
@@ -151,7 +169,8 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
         WorkerIdentity identity =
                 new WorkerIdentity(UUID.randomUUID(), "missing-host", 7, "test");
         HeartbeatService service =
-                new HeartbeatService(workerRegistry, identity, properties, clock);
+                new HeartbeatService(
+                        workerRegistry, leaseRenewer, claimRegistry, identity, properties, clock);
 
         service.heartbeatOnce();
 
