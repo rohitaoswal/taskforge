@@ -17,6 +17,7 @@ import com.taskforge.worker.config.WorkerProperties;
 import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.heartbeat.HeartbeatService;
+import com.taskforge.worker.recovery.LeaseReaper;
 import com.taskforge.worker.support.Await;
 import com.taskforge.worker.support.MutableClock;
 import com.taskforge.worker.support.MutableClockConfig;
@@ -54,6 +55,9 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
 
     @Autowired
     private RunExecutionService runExecutionService;
+
+    @Autowired
+    private LeaseReaper leaseReaper;
 
     @Autowired
     private MutableClock clock;
@@ -137,6 +141,7 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
                         identity,
                         workerRegistry,
                         heartbeatService,
+                        leaseReaper,
                         runClaimer,
                         runExecutionService,
                         claimRegistry,

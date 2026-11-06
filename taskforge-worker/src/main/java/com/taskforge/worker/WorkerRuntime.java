@@ -9,6 +9,7 @@ import com.taskforge.worker.execution.ActiveClaim;
 import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.heartbeat.HeartbeatService;
+import com.taskforge.worker.recovery.LeaseReaper;
 import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
@@ -34,6 +35,7 @@ public class WorkerRuntime implements SmartLifecycle {
     private final WorkerIdentity identity;
     private final WorkerRegistry workerRegistry;
     private final HeartbeatService heartbeatService;
+    private final LeaseReaper leaseReaper;
     private final RunClaimer runClaimer;
     private final RunExecutionService executionService;
     private final ClaimRegistry claimRegistry;
@@ -46,12 +48,14 @@ public class WorkerRuntime implements SmartLifecycle {
     private volatile ThreadPoolExecutor executionPool;
     private volatile ScheduledFuture<?> heartbeatFuture;
     private volatile ScheduledFuture<?> pollFuture;
+    private volatile ScheduledFuture<?> reaperFuture;
 
     public WorkerRuntime(
             WorkerProperties properties,
             WorkerIdentity identity,
             WorkerRegistry workerRegistry,
             HeartbeatService heartbeatService,
+            LeaseReaper leaseReaper,
             RunClaimer runClaimer,
             RunExecutionService executionService,
             ClaimRegistry claimRegistry,
@@ -61,6 +65,7 @@ public class WorkerRuntime implements SmartLifecycle {
         this.workerRegistry = Objects.requireNonNull(workerRegistry, "workerRegistry must not be null");
         this.heartbeatService =
                 Objects.requireNonNull(heartbeatService, "heartbeatService must not be null");
+        this.leaseReaper = Objects.requireNonNull(leaseReaper, "leaseReaper must not be null");
         this.runClaimer = Objects.requireNonNull(runClaimer, "runClaimer must not be null");
         this.executionService =
                 Objects.requireNonNull(executionService, "executionService must not be null");
@@ -85,7 +90,7 @@ public class WorkerRuntime implements SmartLifecycle {
                             new LinkedBlockingQueue<>(),
                             daemonThreadFactory("taskforge-worker-exec"));
             scheduler =
-                    Executors.newScheduledThreadPool(2, daemonThreadFactory("taskforge-worker"));
+                    Executors.newScheduledThreadPool(3, daemonThreadFactory("taskforge-worker"));
             heartbeatFuture =
                     scheduler.scheduleWithFixedDelay(
                             this::safeHeartbeat,
@@ -97,6 +102,12 @@ public class WorkerRuntime implements SmartLifecycle {
                             this::safePoll,
                             0,
                             properties.pollInterval().toMillis(),
+                            TimeUnit.MILLISECONDS);
+            reaperFuture =
+                    scheduler.scheduleWithFixedDelay(
+                            this::safeRecover,
+                            0,
+                            properties.reaperInterval().toMillis(),
                             TimeUnit.MILLISECONDS);
         }
         log.info(
@@ -116,6 +127,9 @@ public class WorkerRuntime implements SmartLifecycle {
             }
             if (pollFuture != null) {
                 pollFuture.cancel(false);
+            }
+            if (reaperFuture != null) {
+                reaperFuture.cancel(false);
             }
             heartbeat = heartbeatFuture;
             scheduled = scheduler;
@@ -185,6 +199,18 @@ public class WorkerRuntime implements SmartLifecycle {
         } catch (RuntimeException exception) {
             log.warn("Worker claim poll failed: {}", exception.getClass().getSimpleName());
             log.debug("Worker claim poll failure detail", exception);
+        }
+    }
+
+    private void safeRecover() {
+        if (!running.get()) {
+            return;
+        }
+        try {
+            leaseReaper.recoverOnce();
+        } catch (RuntimeException exception) {
+            log.warn("Worker lease recovery failed: {}", exception.getClass().getSimpleName());
+            log.debug("Worker lease recovery failure detail", exception);
         }
     }
 

@@ -3,6 +3,7 @@ package com.taskforge.worker.config;
 import com.taskforge.core.persistence.RunClaimer;
 import com.taskforge.core.persistence.RunCompletion;
 import com.taskforge.core.persistence.RunLeaseRenewer;
+import com.taskforge.core.persistence.RunReaper;
 import com.taskforge.core.persistence.WorkerRegistry;
 import com.taskforge.core.repository.JobRepository;
 import com.taskforge.core.repository.RunLogRepository;
@@ -16,6 +17,7 @@ import com.taskforge.worker.handler.HttpJobHandler;
 import com.taskforge.worker.handler.JobHandlerRegistry;
 import com.taskforge.worker.handler.ReportJobHandler;
 import com.taskforge.worker.heartbeat.HeartbeatService;
+import com.taskforge.worker.recovery.LeaseReaper;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -56,6 +58,20 @@ public class WorkerConfig {
     @Bean
     public RunCompletion runCompletion(NamedParameterJdbcTemplate jdbc) {
         return new RunCompletion(jdbc);
+    }
+
+    @Bean
+    public RunReaper runReaper(NamedParameterJdbcTemplate jdbc) {
+        return new RunReaper(jdbc);
+    }
+
+    @Bean
+    public LeaseReaper leaseReaper(
+            RunReaper runReaper,
+            WorkerRegistry workerRegistry,
+            WorkerProperties properties,
+            Clock clock) {
+        return new LeaseReaper(runReaper, workerRegistry, properties, clock);
     }
 
     @Bean
@@ -111,6 +127,7 @@ public class WorkerConfig {
             WorkerIdentity identity,
             WorkerRegistry workerRegistry,
             HeartbeatService heartbeatService,
+            LeaseReaper leaseReaper,
             RunClaimer runClaimer,
             RunExecutionService executionService,
             ClaimRegistry claimRegistry,
@@ -120,6 +137,7 @@ public class WorkerConfig {
                 identity,
                 workerRegistry,
                 heartbeatService,
+                leaseReaper,
                 runClaimer,
                 executionService,
                 claimRegistry,

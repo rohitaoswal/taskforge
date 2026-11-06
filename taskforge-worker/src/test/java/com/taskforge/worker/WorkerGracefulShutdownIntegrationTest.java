@@ -22,6 +22,7 @@ import com.taskforge.core.model.Worker;
 import com.taskforge.core.persistence.RunClaimer;
 import com.taskforge.core.persistence.RunCompletion;
 import com.taskforge.core.persistence.RunLeaseRenewer;
+import com.taskforge.core.persistence.RunReaper;
 import com.taskforge.core.persistence.WorkerRegistry;
 import com.taskforge.core.repository.AppUserRepository;
 import com.taskforge.core.repository.JobRepository;
@@ -36,6 +37,7 @@ import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.handler.JobHandlerRegistry;
 import com.taskforge.worker.heartbeat.HeartbeatService;
+import com.taskforge.worker.recovery.LeaseReaper;
 import com.taskforge.worker.support.Await;
 import com.taskforge.worker.support.MutableClock;
 import com.taskforge.worker.support.MutableClockConfig;
@@ -71,6 +73,9 @@ class WorkerGracefulShutdownIntegrationTest extends PostgresTestSupport {
 
     @Autowired
     private RunLeaseRenewer runLeaseRenewer;
+
+    @Autowired
+    private RunReaper runReaper;
 
     @Autowired
     private RunLogRepository runLogRepository;
@@ -181,6 +186,7 @@ class WorkerGracefulShutdownIntegrationTest extends PostgresTestSupport {
                         identity,
                         workerRegistry,
                         heartbeatService,
+                        new LeaseReaper(runReaper, workerRegistry, properties, clock),
                         runClaimer,
                         executionService,
                         claimRegistry,
