@@ -105,14 +105,16 @@ public class WorkerConfig {
             RunLogRepository runLogRepository,
             SecretRedactor secretRedactor,
             ClaimRegistry claimRegistry,
-            Clock clock) {
+            Clock clock,
+            WorkerProperties properties) {
         return new RunExecutionService(
                 handlerRegistry,
                 runCompletion,
                 runLogRepository,
                 secretRedactor,
                 claimRegistry,
-                clock);
+                clock,
+                properties.maxBackoffSeconds());
     }
 
     @Bean

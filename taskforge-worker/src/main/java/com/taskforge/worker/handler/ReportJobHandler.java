@@ -15,6 +15,6 @@ public final class ReportJobHandler implements JobHandler {
 
     @Override
     public JobExecutionResult execute(JobExecutionContext context) throws JobExecutionException {
-        throw new JobExecutionException("REPORT handler is not implemented yet");
+        throw JobExecutionException.nonRetryable("REPORT handler is not implemented yet");
     }
 }

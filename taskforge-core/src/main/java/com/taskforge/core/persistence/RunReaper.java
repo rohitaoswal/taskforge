@@ -1,6 +1,8 @@
 package com.taskforge.core.persistence;
 
-import com.taskforge.core.execution.RetryBackoff;
+import com.taskforge.core.execution.RetryDecision;
+import com.taskforge.core.execution.RetryPolicy;
+import com.taskforge.core.model.RunState;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -121,19 +123,22 @@ public class RunReaper {
                             .addValue("expiredClaimToken", row.expiredClaimToken())
                             .addValue("now", time(now));
             int attemptRows = jdbc.update(EXPIRE_ATTEMPT_SQL, rowParameters);
-            boolean exhausted = row.attemptCount() >= row.maxAttempts();
+            RetryDecision decision =
+                    RetryPolicy.decide(
+                            true,
+                            row.attemptCount(),
+                            row.maxAttempts(),
+                            row.retryBackoffSeconds(),
+                            maxBackoffSeconds,
+                            now);
             int runRows;
-            if (exhausted) {
+            if (decision.nextState() == RunState.DEAD) {
                 runRows = jdbc.update(EXPIRE_RUN_DEAD_SQL, rowParameters);
             } else {
-                Instant nextAttemptAt =
-                        now.plus(
-                                RetryBackoff.delay(
-                                        row.retryBackoffSeconds(),
-                                        row.attemptCount(),
-                                        maxBackoffSeconds));
                 rowParameters.addValue(
-                        "nextAttemptAt", time(nextAttemptAt), Types.TIMESTAMP_WITH_TIMEZONE);
+                        "nextAttemptAt",
+                        time(decision.nextAttemptAt()),
+                        Types.TIMESTAMP_WITH_TIMEZONE);
                 runRows = jdbc.update(EXPIRE_RUN_RETRY_SQL, rowParameters);
             }
             if (attemptRows != 1 || runRows != 1) {

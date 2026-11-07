@@ -196,7 +196,7 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
     }
 
     @Test
-    void non2xxHttpRunMarksAttemptFailedAndRunDead() {
+    void retryableNon2xxHttpRunMarksAttemptFailedAndWaitsForRetry() {
         Job job =
                 createJob(
                         JobType.HTTP,
@@ -207,12 +207,14 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
         execute(claim);
 
         JobRun run = jobRunRepository.findById(claim.runId()).orElseThrow();
-        assertEquals(RunState.DEAD, run.getState());
+        assertEquals(RunState.RETRY_WAIT, run.getState());
         assertTrue(run.getErrorMessage().contains("status 503"));
-        assertNotNull(run.getFinishedAt());
+        assertEquals(NOW.plusSeconds(1), run.getNextAttemptAt());
+        assertNull(run.getFinishedAt());
         JobRunAttempt attempt = attemptRepository.findById(claim.attemptId()).orElseThrow();
         assertEquals(AttemptStatus.FAILED, attempt.getStatus());
         assertTrue(attempt.getErrorMessage().contains("status 503"));
+        assertNotNull(attempt.getFinishedAt());
 
         List<RunLog> logs = runLogRepository.findByRunIdOrderByIdAsc(claim.runId());
         assertTrue(
@@ -263,7 +265,8 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
                                 .error(
                                         "https://user:pa55word@example.com/p?token=querysecret");
                         if (context.params().containsKey("fail")) {
-                            throw new JobExecutionException("api_key=xyzsecret rejected");
+                            throw JobExecutionException.nonRetryable(
+                                    "api_key=xyzsecret rejected");
                         }
                         return new JobExecutionResult(
                                 "Authorization: Bearer sumsecret", "token=outsecret");
@@ -276,7 +279,8 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
                         runLogRepository,
                         secretRedactor,
                         new ClaimRegistry(),
-                        clock);
+                        clock,
+                        3600);
 
         Job successJob = createJob(JobType.HTTP, Map.of("url", "http://example.com"), 5);
         ClaimedRun successClaim = claimOne(successJob);
@@ -326,7 +330,8 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
                         runLogRepository,
                         secretRedactor,
                         new ClaimRegistry(),
-                        clock);
+                        clock,
+                        3600);
         Job job = createJob(JobType.HTTP, Map.of("url", "http://example.com"), 5);
         ClaimedRun claim = claimOne(job);
 
@@ -360,7 +365,8 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
                         runLogRepository,
                         secretRedactor,
                         new ClaimRegistry(),
-                        clock);
+                        clock,
+                        3600);
         Job job = createJob(JobType.HTTP, Map.of("url", "http://example.com"), 5);
         ClaimedRun claim = claimOne(job);
 

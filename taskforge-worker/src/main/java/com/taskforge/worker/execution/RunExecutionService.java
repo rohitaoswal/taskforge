@@ -4,8 +4,11 @@ import com.taskforge.core.execution.JobExecutionException;
 import com.taskforge.core.execution.JobExecutionContext;
 import com.taskforge.core.execution.JobExecutionResult;
 import com.taskforge.core.execution.JobHandler;
+import com.taskforge.core.execution.RetryDecision;
+import com.taskforge.core.execution.RetryPolicy;
 import com.taskforge.core.execution.Utf8Text;
 import com.taskforge.core.model.Job;
+import com.taskforge.core.model.AttemptStatus;
 import com.taskforge.core.execution.ClaimedRun;
 import com.taskforge.core.persistence.RunCompletion;
 import com.taskforge.core.repository.RunLogRepository;
@@ -33,6 +36,7 @@ public final class RunExecutionService {
     private final SecretRedactor secretRedactor;
     private final ClaimRegistry claimRegistry;
     private final Clock clock;
+    private final int maxBackoffSeconds;
 
     public RunExecutionService(
             JobHandlerRegistry handlerRegistry,
@@ -40,7 +44,8 @@ public final class RunExecutionService {
             RunLogRepository runLogRepository,
             SecretRedactor secretRedactor,
             ClaimRegistry claimRegistry,
-            Clock clock) {
+            Clock clock,
+            int maxBackoffSeconds) {
         this.handlerRegistry =
                 Objects.requireNonNull(handlerRegistry, "handlerRegistry must not be null");
         this.runCompletion = Objects.requireNonNull(runCompletion, "runCompletion must not be null");
@@ -50,6 +55,7 @@ public final class RunExecutionService {
         this.claimRegistry =
                 Objects.requireNonNull(claimRegistry, "claimRegistry must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.maxBackoffSeconds = maxBackoffSeconds;
     }
 
     public void execute(ClaimedRun claim, ActiveClaim active) {
@@ -88,7 +94,7 @@ public final class RunExecutionService {
             String output = result.output();
             output = output == null ? null : secretRedactor.redactText(output);
             if (Utf8Text.exceeds(output, MAX_OUTPUT_BYTES)) {
-                throw new JobExecutionException("result output exceeds 1 MiB limit");
+                throw JobExecutionException.nonRetryable("result output exceeds 1 MiB limit");
             }
             Instant finishedAt = clock.instant();
             long durationMillis = elapsedMillis(active.startedAt(), finishedAt);
@@ -119,13 +125,21 @@ public final class RunExecutionService {
             String error = redactAndTruncate(describe(exception), MAX_ERROR_BYTES);
             logger.error("Failed in " + durationMillis + " ms: " + error);
             flushLogs(claim, logger);
-            // Temporary Session B behaviour until Session C adds retry scheduling:
-            // any failed attempt moves the run straight to DEAD.
+            RetryDecision decision =
+                    RetryPolicy.decide(
+                            isRetryable(exception),
+                            claim.attemptNo(),
+                            claim.maxAttempts(),
+                            job.getRetryBackoffSeconds(),
+                            maxBackoffSeconds,
+                            finishedAt);
             boolean completed =
                     runCompletion.completeFailure(
                             claim.runId(),
                             claim.attemptId(),
                             claim.claimToken(),
+                            AttemptStatus.FAILED,
+                            decision,
                             error,
                             finishedAt);
             if (!completed) {
@@ -167,7 +181,17 @@ public final class RunExecutionService {
         return Math.max(0L, Duration.between(startedAt, finishedAt).toMillis());
     }
 
-    private static String describe(Exception exception) {
+    private static boolean isRetryable(Throwable exception) {
+        if (exception instanceof JobExecutionException jobExecutionException) {
+            return jobExecutionException.isRetryable();
+        }
+        if (exception instanceof IllegalStateException) {
+            return false;
+        }
+        return true;
+    }
+
+    private static String describe(Throwable exception) {
         if (exception instanceof JobExecutionException) {
             String message = exception.getMessage();
             return message == null || message.isBlank()

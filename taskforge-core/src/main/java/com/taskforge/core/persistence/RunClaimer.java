@@ -23,8 +23,10 @@ public class RunClaimer {
                 SELECT r.id
                 FROM job_run r
                 JOIN job j ON j.id = r.job_id
-                WHERE r.state IN ('PENDING', 'RETRY_WAIT')
-                  AND r.next_attempt_at <= :now
+                WHERE (
+                    (r.state = 'PENDING' AND r.next_attempt_at <= :now)
+                    OR (r.state = 'RETRY_WAIT' AND r.next_attempt_at <= :now)
+                )
                   AND j.deleted_at IS NULL
                 ORDER BY r.next_attempt_at, r.id
                 LIMIT :batchSize
@@ -43,7 +45,7 @@ public class RunClaimer {
                 FROM due
                 WHERE r.id = due.id
                 RETURNING r.id, r.job_id, r.attempt_count, r.claimed_by,
-                          r.claim_token, r.lease_expires_at
+                          r.claim_token, r.lease_expires_at, r.max_attempts
             ),
             attempts AS (
                 INSERT INTO job_run_attempt
@@ -55,7 +57,7 @@ public class RunClaimer {
                 RETURNING id, run_id, attempt_no, worker_id, claim_token, lease_expires_at
             )
             SELECT c.id AS run_id, c.job_id, a.attempt_no, a.worker_id,
-                   a.claim_token, a.id AS attempt_id, a.lease_expires_at
+                   a.claim_token, a.id AS attempt_id, a.lease_expires_at, c.max_attempts
             FROM claimed c
             JOIN attempts a ON a.run_id = c.id AND a.attempt_no = c.attempt_count
             ORDER BY c.id
@@ -97,6 +99,7 @@ public class RunClaimer {
                                         resultSet.getObject("job_id", UUID.class),
                                         resultSet.getLong("attempt_id"),
                                         resultSet.getInt("attempt_no"),
+                                        resultSet.getInt("max_attempts"),
                                         resultSet.getObject("claim_token", UUID.class),
                                         resultSet
                                                 .getObject("lease_expires_at", OffsetDateTime.class)
@@ -119,6 +122,7 @@ public class RunClaimer {
                             row.jobId(),
                             row.attemptId(),
                             row.attemptNo(),
+                            row.maxAttempts(),
                             workerId,
                             row.claimToken(),
                             row.leaseExpiresAt(),
@@ -136,6 +140,7 @@ public class RunClaimer {
             UUID jobId,
             long attemptId,
             int attemptNo,
+            int maxAttempts,
             UUID claimToken,
             Instant leaseExpiresAt) {
     }

@@ -15,6 +15,6 @@ public final class EmailJobHandler implements JobHandler {
 
     @Override
     public JobExecutionResult execute(JobExecutionContext context) throws JobExecutionException {
-        throw new JobExecutionException("EMAIL handler is not implemented yet");
+        throw JobExecutionException.nonRetryable("EMAIL handler is not implemented yet");
     }
 }

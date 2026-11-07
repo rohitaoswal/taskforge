@@ -48,6 +48,8 @@ class HttpJobHandlerTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/ok", exchange -> respondOk(exchange));
         server.createContext("/fail", exchange -> respond(exchange, 503, "unavailable"));
+        server.createContext("/too-many", exchange -> respond(exchange, 429, "slow down"));
+        server.createContext("/bad-request", exchange -> respond(exchange, 400, "invalid"));
         server.createContext(
                 "/slow",
                 exchange -> {
@@ -120,6 +122,22 @@ class HttpJobHandlerTest {
                 assertThrows(JobExecutionException.class, () -> handler.execute(context));
 
         assertTrue(exception.getMessage().contains("status 503"));
+        assertTrue(exception.isRetryable());
+    }
+
+    @Test
+    void classifies429AndOther4xxResponsesAsSpecified() {
+        JobExecutionException tooMany =
+                assertThrows(
+                        JobExecutionException.class,
+                        () -> handler.execute(context(url("/too-many"), Map.of())));
+        JobExecutionException badRequest =
+                assertThrows(
+                        JobExecutionException.class,
+                        () -> handler.execute(context(url("/bad-request"), Map.of())));
+
+        assertTrue(tooMany.isRetryable(), "429 must be retryable");
+        assertTrue(!badRequest.isRetryable(), "other 4xx responses must not be retryable");
     }
 
     @Test
@@ -130,6 +148,7 @@ class HttpJobHandlerTest {
                 assertThrows(JobExecutionException.class, () -> handler.execute(context));
 
         assertTrue(exception.getMessage().contains("timed out"));
+        assertTrue(exception.isRetryable());
     }
 
     @Test
@@ -147,6 +166,7 @@ class HttpJobHandlerTest {
                 assertThrows(JobExecutionException.class, () -> handler.execute(context));
 
         assertTrue(exception.getMessage().contains("HTTP request failed"));
+        assertTrue(exception.isRetryable());
     }
 
     @Test
@@ -158,6 +178,7 @@ class HttpJobHandlerTest {
                 assertThrows(JobExecutionException.class, () -> strictHandler.execute(context));
 
         assertTrue(exception.getMessage().contains("not allow-listed"));
+        assertTrue(!exception.isRetryable());
         assertEquals(0, okHits.get());
     }
 
@@ -169,6 +190,7 @@ class HttpJobHandlerTest {
                 assertThrows(JobExecutionException.class, () -> handler.execute(context));
 
         assertTrue(exception.getMessage().contains("not supported"));
+        assertTrue(!exception.isRetryable());
     }
 
     private static String url(String path) {

@@ -159,7 +159,8 @@ class WorkerGracefulShutdownIntegrationTest extends PostgresTestSupport {
                         runLogRepository,
                         secretRedactor,
                         claimRegistry,
-                        clock);
+                        clock,
+                        3600);
         WorkerProperties properties =
                 new WorkerProperties(
                         true,

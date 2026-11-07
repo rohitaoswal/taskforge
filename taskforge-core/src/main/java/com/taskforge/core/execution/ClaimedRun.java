@@ -10,6 +10,7 @@ public record ClaimedRun(
         UUID jobId,
         long attemptId,
         int attemptNo,
+        int maxAttempts,
         UUID workerId,
         UUID claimToken,
         Instant leaseExpiresAt,
@@ -24,6 +25,9 @@ public record ClaimedRun(
         Objects.requireNonNull(job, "job must not be null");
         if (attemptNo < 1) {
             throw new IllegalArgumentException("attemptNo must be at least 1");
+        }
+        if (maxAttempts < 1) {
+            throw new IllegalArgumentException("maxAttempts must be at least 1");
         }
     }
 }

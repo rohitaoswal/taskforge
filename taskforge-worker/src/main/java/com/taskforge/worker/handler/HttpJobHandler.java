@@ -47,7 +47,7 @@ public final class HttpJobHandler implements JobHandler {
         // private/loopback/link-local ranges and re-validate redirects before any
         // connection or redirect hop is opened.
         if (!allowListPolicy.isAllowed(uri)) {
-            throw new JobExecutionException(
+            throw JobExecutionException.nonRetryable(
                     "HTTP target host is not allow-listed: " + String.valueOf(uri.getHost()));
         }
         String method = method(context.params());
@@ -55,7 +55,7 @@ public final class HttpJobHandler implements JobHandler {
         String body = body(context.params());
         if (body != null
                 && body.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
-            throw new JobExecutionException("HTTP request body exceeds 1 MiB limit");
+            throw JobExecutionException.nonRetryable("HTTP request body exceeds 1 MiB limit");
         }
 
         Duration timeout = Duration.ofSeconds(context.timeoutSeconds());
@@ -84,7 +84,8 @@ public final class HttpJobHandler implements JobHandler {
             builder.method(method, bodyPublisher);
             request = builder.build();
         } catch (IllegalArgumentException exception) {
-            throw new JobExecutionException("HTTP request parameters are not valid", exception);
+            throw JobExecutionException.nonRetryable(
+                    "HTTP request parameters are not valid", exception);
         }
 
         String target = safeTarget(uri);
@@ -110,12 +111,16 @@ public final class HttpJobHandler implements JobHandler {
                 if (status < 200 || status >= 300) {
                     stream.readNBytes(1024);
                     context.logger().error("Received HTTP " + status + " from " + target);
+                    boolean retryable = status == 429 || status >= 500;
                     throw new JobExecutionException(
-                            "HTTP request failed with status " + status + " for " + target);
+                            "HTTP request failed with status " + status + " for " + target,
+                            null,
+                            retryable);
                 }
                 byte[] bytes = stream.readNBytes(MAX_RESPONSE_BYTES + 1);
                 if (bytes.length > MAX_RESPONSE_BYTES) {
-                    throw new JobExecutionException("HTTP response body exceeds 1 MiB limit");
+                    throw JobExecutionException.nonRetryable(
+                            "HTTP response body exceeds 1 MiB limit");
                 }
                 context.logger().info("Received HTTP " + status + " from " + target);
                 return new JobExecutionResult(
@@ -126,16 +131,17 @@ public final class HttpJobHandler implements JobHandler {
 
     private static URI parseUri(Object rawUrl) throws JobExecutionException {
         if (!(rawUrl instanceof String url) || url.isBlank()) {
-            throw new JobExecutionException("params.url is required");
+            throw JobExecutionException.nonRetryable("params.url is required");
         }
         try {
             URI uri = URI.create(url.trim());
             if (!uri.isAbsolute() || uri.getHost() == null || uri.getUserInfo() != null) {
-                throw new JobExecutionException("params.url is not a valid HTTP URL");
+                throw JobExecutionException.nonRetryable("params.url is not a valid HTTP URL");
             }
             return uri;
         } catch (IllegalArgumentException exception) {
-            throw new JobExecutionException("params.url is not a valid HTTP URL", exception);
+            throw JobExecutionException.nonRetryable(
+                    "params.url is not a valid HTTP URL", exception);
         }
     }
 
@@ -144,7 +150,8 @@ public final class HttpJobHandler implements JobHandler {
         String method = rawMethod == null ? "GET" : String.valueOf(rawMethod);
         String normalized = method.trim().toUpperCase(Locale.ROOT);
         if (!ALLOWED_METHODS.contains(normalized)) {
-            throw new JobExecutionException("HTTP method is not supported: " + normalized);
+            throw JobExecutionException.nonRetryable(
+                    "HTTP method is not supported: " + normalized);
         }
         return normalized;
     }
@@ -156,13 +163,14 @@ public final class HttpJobHandler implements JobHandler {
             return Map.of();
         }
         if (!(rawHeaders instanceof Map<?, ?> headers)) {
-            throw new JobExecutionException("params.headers must be an object");
+            throw JobExecutionException.nonRetryable("params.headers must be an object");
         }
         Map<String, String> result = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : headers.entrySet()) {
             if (!(entry.getKey() instanceof String name)
                     || !(entry.getValue() instanceof String value)) {
-                throw new JobExecutionException("params.headers must contain string values");
+                throw JobExecutionException.nonRetryable(
+                        "params.headers must contain string values");
             }
             result.put(name, value);
         }
@@ -175,7 +183,7 @@ public final class HttpJobHandler implements JobHandler {
             return null;
         }
         if (!(rawBody instanceof String body)) {
-            throw new JobExecutionException("params.body must be a string");
+            throw JobExecutionException.nonRetryable("params.body must be a string");
         }
         return body;
     }

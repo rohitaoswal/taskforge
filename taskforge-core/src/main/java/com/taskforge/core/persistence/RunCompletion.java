@@ -1,5 +1,8 @@
 package com.taskforge.core.persistence;
 
+import com.taskforge.core.execution.RetryDecision;
+import com.taskforge.core.model.AttemptStatus;
+import com.taskforge.core.model.RunState;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -33,10 +36,23 @@ public class RunCompletion {
                     claimed_by = NULL,
                     claim_token = NULL,
                     lease_expires_at = NULL,
-                    finished_at = :now,
-                    next_attempt_at = NULL,
-                    result_output = :resultOutput,
-                    result_summary = :resultSummary,
+                    finished_at = CASE
+                        WHEN :nextState IN ('SUCCEEDED', 'DEAD') THEN :now
+                        ELSE NULL
+                    END,
+                    next_attempt_at = CASE
+                        WHEN :nextState = 'RETRY_WAIT'
+                            THEN CAST(:nextAttemptAt AS timestamptz)
+                        ELSE NULL
+                    END,
+                    result_output = CASE
+                        WHEN :nextState = 'SUCCEEDED' THEN :resultOutput
+                        ELSE NULL
+                    END,
+                    result_summary = CASE
+                        WHEN :nextState = 'SUCCEEDED' THEN :resultSummary
+                        ELSE NULL
+                    END,
                     error_message = :errorMessage,
                     updated_at = :now
                 FROM target t
@@ -74,8 +90,9 @@ public class RunCompletion {
                 runId,
                 attemptId,
                 claimToken,
-                "SUCCEEDED",
-                "SUCCEEDED",
+                RunState.SUCCEEDED,
+                null,
+                AttemptStatus.SUCCEEDED,
                 null,
                 output,
                 summary,
@@ -84,13 +101,25 @@ public class RunCompletion {
 
     @Transactional
     public boolean completeFailure(
-            UUID runId, long attemptId, UUID claimToken, String errorMessage, Instant now) {
+            UUID runId,
+            long attemptId,
+            UUID claimToken,
+            AttemptStatus attemptStatus,
+            RetryDecision decision,
+            String errorMessage,
+            Instant now) {
+        Objects.requireNonNull(decision, "decision must not be null");
+        if (attemptStatus != AttemptStatus.FAILED && attemptStatus != AttemptStatus.TIMED_OUT) {
+            throw new IllegalArgumentException(
+                    "attemptStatus must be FAILED or TIMED_OUT for a failed completion");
+        }
         return complete(
                 runId,
                 attemptId,
                 claimToken,
-                "DEAD",
-                "FAILED",
+                decision.nextState(),
+                decision.nextAttemptAt(),
+                attemptStatus,
                 errorMessage,
                 null,
                 null,
@@ -101,25 +130,38 @@ public class RunCompletion {
             UUID runId,
             long attemptId,
             UUID claimToken,
-            String nextState,
-            String attemptStatus,
+            RunState nextState,
+            Instant nextAttemptAt,
+            AttemptStatus attemptStatus,
             String errorMessage,
             String output,
             String summary,
             Instant now) {
         Objects.requireNonNull(runId, "runId must not be null");
         Objects.requireNonNull(claimToken, "claimToken must not be null");
+        Objects.requireNonNull(nextState, "nextState must not be null");
+        Objects.requireNonNull(attemptStatus, "attemptStatus must not be null");
         Objects.requireNonNull(now, "now must not be null");
+        if ((nextState == RunState.RETRY_WAIT) != (nextAttemptAt != null)) {
+            throw new IllegalArgumentException(
+                    "nextAttemptAt must be set exactly when nextState is RETRY_WAIT");
+        }
         MapSqlParameterSource parameters =
                 new MapSqlParameterSource()
                         .addValue("runId", runId)
                         .addValue("attemptId", attemptId)
                         .addValue("claimToken", claimToken)
-                        .addValue("nextState", nextState)
-                        .addValue("attemptStatus", attemptStatus)
+                        .addValue("nextState", nextState.name())
+                        .addValue("attemptStatus", attemptStatus.name())
                         .addValue("errorMessage", errorMessage, Types.VARCHAR)
                         .addValue("resultOutput", output, Types.VARCHAR)
                         .addValue("resultSummary", summary, Types.VARCHAR)
+                        .addValue(
+                                "nextAttemptAt",
+                                nextAttemptAt == null
+                                        ? null
+                                        : OffsetDateTime.ofInstant(nextAttemptAt, ZoneOffset.UTC),
+                                Types.TIMESTAMP_WITH_TIMEZONE)
                         .addValue("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
         return Boolean.TRUE.equals(
                 jdbc.queryForObject(

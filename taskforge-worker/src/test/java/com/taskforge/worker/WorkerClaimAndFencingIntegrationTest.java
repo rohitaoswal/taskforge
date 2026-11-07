@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.taskforge.core.execution.ClaimedRun;
+import com.taskforge.core.execution.RetryDecision;
 import com.taskforge.core.model.AppUser;
 import com.taskforge.core.model.AttemptStatus;
 import com.taskforge.core.model.Job;
@@ -261,6 +262,8 @@ class WorkerClaimAndFencingIntegrationTest extends PostgresTestSupport {
                         claim.runId(),
                         claim.attemptId(),
                         claim.claimToken(),
+                        AttemptStatus.FAILED,
+                        new RetryDecision(RunState.DEAD, null),
                         "late failure",
                         completedAt.plusSeconds(1)));
         assertEquals(
@@ -350,6 +353,8 @@ class WorkerClaimAndFencingIntegrationTest extends PostgresTestSupport {
                         first.runId(),
                         first.attemptId(),
                         first.claimToken(),
+                        AttemptStatus.FAILED,
+                        new RetryDecision(RunState.DEAD, null),
                         "stale failure",
                         staleCompletionTime));
         assertFalse(
