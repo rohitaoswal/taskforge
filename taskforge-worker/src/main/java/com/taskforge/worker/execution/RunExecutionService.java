@@ -31,6 +31,7 @@ public final class RunExecutionService {
     private final RunCompletion runCompletion;
     private final RunLogRepository runLogRepository;
     private final SecretRedactor secretRedactor;
+    private final ClaimRegistry claimRegistry;
     private final Clock clock;
 
     public RunExecutionService(
@@ -38,6 +39,7 @@ public final class RunExecutionService {
             RunCompletion runCompletion,
             RunLogRepository runLogRepository,
             SecretRedactor secretRedactor,
+            ClaimRegistry claimRegistry,
             Clock clock) {
         this.handlerRegistry =
                 Objects.requireNonNull(handlerRegistry, "handlerRegistry must not be null");
@@ -45,6 +47,8 @@ public final class RunExecutionService {
         this.runLogRepository =
                 Objects.requireNonNull(runLogRepository, "runLogRepository must not be null");
         this.secretRedactor = Objects.requireNonNull(secretRedactor, "secretRedactor must not be null");
+        this.claimRegistry =
+                Objects.requireNonNull(claimRegistry, "claimRegistry must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
@@ -72,6 +76,7 @@ public final class RunExecutionService {
         try {
             JobHandler handler = handlerRegistry.handlerFor(job.getJobType());
             JobExecutionResult result = handler.execute(context);
+            claimRegistry.unregister(claim.runId());
             if (active.isClaimLost()) {
                 log.debug("Discarding result for lost claim on run {}", claim.runId());
                 return;
@@ -81,10 +86,10 @@ public final class RunExecutionService {
                 summary = "Completed";
             }
             String output = result.output();
+            output = output == null ? null : secretRedactor.redactText(output);
             if (Utf8Text.exceeds(output, MAX_OUTPUT_BYTES)) {
                 throw new JobExecutionException("result output exceeds 1 MiB limit");
             }
-            output = output == null ? null : secretRedactor.redactText(output);
             Instant finishedAt = clock.instant();
             long durationMillis = elapsedMillis(active.startedAt(), finishedAt);
             logger.info("Completed in " + durationMillis + " ms: " + summary);
@@ -104,6 +109,7 @@ public final class RunExecutionService {
                         claim.attemptNo());
             }
         } catch (Exception exception) {
+            claimRegistry.unregister(claim.runId());
             if (active.isClaimLost()) {
                 log.debug("Discarding failure for lost claim on run {}", claim.runId());
                 return;

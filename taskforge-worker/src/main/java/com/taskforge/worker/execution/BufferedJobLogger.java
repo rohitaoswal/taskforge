@@ -4,13 +4,16 @@ import com.taskforge.core.execution.JobLogger;
 import com.taskforge.core.model.LogLevel;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class BufferedJobLogger implements JobLogger {
 
+    private static final int MAX_ENTRIES = 1000;
+
     private final Clock clock;
-    private final List<Entry> entries = new CopyOnWriteArrayList<>();
+    private final List<Entry> entries = new ArrayList<>();
+    private boolean truncated;
 
     public BufferedJobLogger(Clock clock) {
         this.clock = clock;
@@ -31,11 +34,22 @@ public final class BufferedJobLogger implements JobLogger {
         add(LogLevel.ERROR, message);
     }
 
-    public List<Entry> snapshot() {
+    public synchronized List<Entry> snapshot() {
         return List.copyOf(entries);
     }
 
-    private void add(LogLevel level, String message) {
+    private synchronized void add(LogLevel level, String message) {
+        if (entries.size() >= MAX_ENTRIES) {
+            if (!truncated) {
+                truncated = true;
+                entries.add(
+                        new Entry(
+                                clock.instant(),
+                                LogLevel.WARN,
+                                "Additional log lines were truncated"));
+            }
+            return;
+        }
         entries.add(new Entry(clock.instant(), level, message == null ? "" : message));
     }
 

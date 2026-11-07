@@ -73,9 +73,10 @@ public class HeartbeatService {
                             properties.leaseDuration(),
                             now);
             if (!renewed) {
-                claimRegistry.unregister(run.runId());
-                claim.markClaimLost();
-                log.warn("Lease renewal failed for run {}; claim is lost", run.runId());
+                if (claimRegistry.unregister(run.runId())) {
+                    claim.markClaimLost();
+                    log.warn("Lease renewal failed for run {}; claim is lost", run.runId());
+                }
             }
         }
     }

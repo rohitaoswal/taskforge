@@ -59,12 +59,6 @@ public final class HttpJobHandler implements JobHandler {
         }
 
         Duration timeout = Duration.ofSeconds(context.timeoutSeconds());
-        HttpClient client =
-                HttpClient.newBuilder()
-                        .connectTimeout(timeout)
-                        .followRedirects(HttpClient.Redirect.NEVER)
-                        .build();
-
         HttpRequest.BodyPublisher bodyPublisher =
                 body == null || body.isEmpty()
                         ? HttpRequest.BodyPublishers.noBody()
@@ -95,32 +89,38 @@ public final class HttpJobHandler implements JobHandler {
 
         String target = safeTarget(uri);
         context.logger().info("Sending " + method + " " + target);
-        HttpResponse<InputStream> response;
-        try {
-            response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        } catch (HttpTimeoutException exception) {
-            throw new JobExecutionException(
-                    "HTTP request timed out after " + timeout.toSeconds() + "s", exception);
-        } catch (IOException exception) {
-            throw new JobExecutionException(
-                    "HTTP request failed: " + describe(exception), exception);
-        }
-
-        int status = response.statusCode();
-        try (InputStream stream = response.body()) {
-            if (status < 200 || status >= 300) {
-                stream.readNBytes(1024);
-                context.logger().error("Received HTTP " + status + " from " + target);
+        try (HttpClient client =
+                HttpClient.newBuilder()
+                        .connectTimeout(timeout)
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build()) {
+            HttpResponse<InputStream> response;
+            try {
+                response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            } catch (HttpTimeoutException exception) {
                 throw new JobExecutionException(
-                        "HTTP request failed with status " + status + " for " + target);
+                        "HTTP request timed out after " + timeout.toSeconds() + "s", exception);
+            } catch (IOException exception) {
+                throw new JobExecutionException(
+                        "HTTP request failed: " + describe(exception), exception);
             }
-            byte[] bytes = stream.readNBytes(MAX_RESPONSE_BYTES + 1);
-            if (bytes.length > MAX_RESPONSE_BYTES) {
-                throw new JobExecutionException("HTTP response body exceeds 1 MiB limit");
+
+            int status = response.statusCode();
+            try (InputStream stream = response.body()) {
+                if (status < 200 || status >= 300) {
+                    stream.readNBytes(1024);
+                    context.logger().error("Received HTTP " + status + " from " + target);
+                    throw new JobExecutionException(
+                            "HTTP request failed with status " + status + " for " + target);
+                }
+                byte[] bytes = stream.readNBytes(MAX_RESPONSE_BYTES + 1);
+                if (bytes.length > MAX_RESPONSE_BYTES) {
+                    throw new JobExecutionException("HTTP response body exceeds 1 MiB limit");
+                }
+                context.logger().info("Received HTTP " + status + " from " + target);
+                return new JobExecutionResult(
+                        "HTTP " + status, new String(bytes, StandardCharsets.UTF_8));
             }
-            context.logger().info("Received HTTP " + status + " from " + target);
-            return new JobExecutionResult(
-                    "HTTP " + status, new String(bytes, StandardCharsets.UTF_8));
         }
     }
 

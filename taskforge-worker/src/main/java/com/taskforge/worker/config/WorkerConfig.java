@@ -104,9 +104,15 @@ public class WorkerConfig {
             RunCompletion runCompletion,
             RunLogRepository runLogRepository,
             SecretRedactor secretRedactor,
+            ClaimRegistry claimRegistry,
             Clock clock) {
         return new RunExecutionService(
-                handlerRegistry, runCompletion, runLogRepository, secretRedactor, clock);
+                handlerRegistry,
+                runCompletion,
+                runLogRepository,
+                secretRedactor,
+                claimRegistry,
+                clock);
     }
 
     @Bean

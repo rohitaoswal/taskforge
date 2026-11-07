@@ -151,14 +151,15 @@ class WorkerGracefulShutdownIntegrationTest extends PostgresTestSupport {
                         return new JobExecutionResult("slow done", "output");
                     }
                 };
+        ClaimRegistry claimRegistry = new ClaimRegistry();
         RunExecutionService executionService =
                 new RunExecutionService(
                         new JobHandlerRegistry(List.of(slowHandler)),
                         runCompletion,
                         runLogRepository,
                         secretRedactor,
+                        claimRegistry,
                         clock);
-        ClaimRegistry claimRegistry = new ClaimRegistry();
         WorkerProperties properties =
                 new WorkerProperties(
                         true,

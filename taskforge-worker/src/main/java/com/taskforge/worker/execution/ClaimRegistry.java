@@ -12,8 +12,8 @@ public final class ClaimRegistry {
         activeClaims.put(claim.claimedRun().runId(), claim);
     }
 
-    public void unregister(UUID runId) {
-        activeClaims.remove(runId);
+    public boolean unregister(UUID runId) {
+        return activeClaims.remove(runId) != null;
     }
 
     public List<ActiveClaim> snapshot() {

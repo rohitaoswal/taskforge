@@ -34,6 +34,7 @@ import com.taskforge.core.repository.JobRunRepository;
 import com.taskforge.core.repository.RunLogRepository;
 import com.taskforge.core.validation.SecretRedactor;
 import com.taskforge.worker.execution.ActiveClaim;
+import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.handler.JobHandlerRegistry;
 import com.taskforge.worker.support.MutableClock;
@@ -274,6 +275,7 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
                         runCompletion,
                         runLogRepository,
                         secretRedactor,
+                        new ClaimRegistry(),
                         clock);
 
         Job successJob = createJob(JobType.HTTP, Map.of("url", "http://example.com"), 5);
@@ -323,6 +325,7 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
                         runCompletion,
                         runLogRepository,
                         secretRedactor,
+                        new ClaimRegistry(),
                         clock);
         Job job = createJob(JobType.HTTP, Map.of("url", "http://example.com"), 5);
         ClaimedRun claim = claimOne(job);
@@ -356,6 +359,7 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
                         runCompletion,
                         runLogRepository,
                         secretRedactor,
+                        new ClaimRegistry(),
                         clock);
         Job job = createJob(JobType.HTTP, Map.of("url", "http://example.com"), 5);
         ClaimedRun claim = claimOne(job);
