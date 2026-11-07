@@ -1,6 +1,7 @@
 package com.taskforge.worker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -32,6 +33,7 @@ import com.taskforge.worker.execution.ActiveClaim;
 import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.handler.JobHandlerRegistry;
+import com.taskforge.worker.support.Await;
 import com.taskforge.worker.support.MutableClock;
 import com.taskforge.worker.support.MutableClockConfig;
 import com.taskforge.worker.support.PostgresTestSupport;
@@ -46,6 +48,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -323,17 +326,166 @@ class RetryIntegrationTest extends PostgresTestSupport {
                         .toList());
     }
 
+    @Test
+    void hangingHandlerIgnoringInterruptsTimesOutWithoutBlockingAnotherRun() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean sawInterrupt = new AtomicBoolean(false);
+        AtomicInteger interrupts = new AtomicInteger();
+        JobHandler hangingIgnoringInterrupt =
+                handler(
+                        context -> {
+                            entered.countDown();
+                            while (!releaseCountDown(release)) {
+                                try {
+                                    Thread.sleep(20);
+                                } catch (InterruptedException exception) {
+                                    interrupts.incrementAndGet();
+                                    sawInterrupt.set(true);
+                                }
+                            }
+                            return JobExecutionResult.of("late result");
+                        });
+
+        Job timedOutJob = createJob(2, 5, 1);
+        JobRun timedOutRun =
+                jobRunRepository.saveAndFlush(
+                        JobRun.pendingManual(UUID.randomUUID(), timedOutJob.getId(), 2, NOW));
+        UUID workerId = registerWorker();
+        ClaimedRun timedOutClaim = runClaimer.claim(workerId, 1, LEASE, NOW).getFirst();
+        RunExecutionService hangingService = service(hangingIgnoringInterrupt);
+
+        ExecutorService executionSlot = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> hangingExecution =
+                    executionSlot.submit(
+                            () ->
+                                    hangingService.execute(
+                                            timedOutClaim, new ActiveClaim(timedOutClaim, NOW)));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+            Await.until(
+                    "hanging run to time out",
+                    Duration.ofSeconds(10),
+                    () ->
+                            jobRunRepository.findById(timedOutRun.getId()).orElseThrow().getState()
+                                    == RunState.RETRY_WAIT);
+            hangingExecution.get(5, TimeUnit.SECONDS);
+            assertTrue(sawInterrupt.get(), "watchdog must interrupt the handler thread");
+            assertTrue(interrupts.get() >= 1);
+            assertEquals(1, release.getCount(), "the abandoned handler must still be running");
+
+            Job normalJob = createJob(1, 0, 5);
+            JobRun normalRun =
+                    jobRunRepository.saveAndFlush(
+                            JobRun.pendingManual(
+                                    UUID.randomUUID(), normalJob.getId(), 1, clock.instant()));
+            ClaimedRun normalClaim =
+                    runClaimer.claim(workerId, 1, LEASE, clock.instant()).getFirst();
+            Future<?> normalExecution =
+                    executionSlot.submit(
+                            () ->
+                                    service(handler(context -> JobExecutionResult.of("normal")))
+                                            .execute(
+                                                    normalClaim,
+                                                    new ActiveClaim(normalClaim, clock.instant())));
+            normalExecution.get(5, TimeUnit.SECONDS);
+            assertEquals(
+                    RunState.SUCCEEDED,
+                    jobRunRepository.findById(normalRun.getId()).orElseThrow().getState());
+            assertEquals(1, release.getCount(), "normal run completed while handler was abandoned");
+
+            JobRun timedOut = jobRunRepository.findById(timedOutRun.getId()).orElseThrow();
+            assertEquals(AttemptStatus.TIMED_OUT,
+                    attemptRepository.findById(timedOutClaim.attemptId()).orElseThrow().getStatus());
+            assertEquals(NOW.plusSeconds(5), timedOut.getNextAttemptAt());
+
+            clock.set(NOW.plusSeconds(5));
+            ClaimedRun retry =
+                    runClaimer.claim(workerId, 1, LEASE, clock.instant()).getFirst();
+            execute(retry, handler(context -> new JobExecutionResult("new", "newer-result")));
+            assertEquals(
+                    RunState.SUCCEEDED,
+                    jobRunRepository.findById(timedOutRun.getId()).orElseThrow().getState());
+
+            assertFalse(
+                    runCompletion.completeSuccess(
+                            timedOutClaim.runId(),
+                            timedOutClaim.attemptId(),
+                            timedOutClaim.claimToken(),
+                            "stale-result",
+                            "stale-summary",
+                            clock.instant()),
+                    "late completion from the timed-out attempt must be rejected by the fence");
+            JobRun finalRun = jobRunRepository.findById(timedOutRun.getId()).orElseThrow();
+            assertEquals(RunState.SUCCEEDED, finalRun.getState());
+            assertEquals("newer-result", finalRun.getResultOutput());
+            assertEquals("new", finalRun.getResultSummary());
+            assertEquals(
+                    List.of(AttemptStatus.TIMED_OUT, AttemptStatus.SUCCEEDED),
+                    attemptRepository.findByRunIdOrderByAttemptNoAsc(timedOutRun.getId()).stream()
+                            .map(JobRunAttempt::getStatus)
+                            .toList());
+        } finally {
+            release.countDown();
+            executionSlot.shutdownNow();
+        }
+    }
+
+    @Test
+    void timeoutsCountTowardMaxAttemptsAndEndDeadWhenExhausted() {
+        Job job = createJob(2, 5, 1);
+        JobRun run =
+                jobRunRepository.saveAndFlush(
+                        JobRun.pendingManual(UUID.randomUUID(), job.getId(), 2, NOW));
+        UUID workerId = registerWorker();
+        JobHandler hanging =
+                handler(
+                        context -> {
+                            Thread.sleep(10_000);
+                            return JobExecutionResult.of("never");
+                        });
+        RunExecutionService service = service(hanging);
+
+        ClaimedRun first = runClaimer.claim(workerId, 1, LEASE, NOW).getFirst();
+        service.execute(first, new ActiveClaim(first, NOW));
+        JobRun afterFirst = jobRunRepository.findById(run.getId()).orElseThrow();
+        assertEquals(RunState.RETRY_WAIT, afterFirst.getState());
+        assertEquals(1, afterFirst.getAttemptCount());
+
+        clock.set(NOW.plusSeconds(5));
+        ClaimedRun second =
+                runClaimer.claim(workerId, 1, LEASE, clock.instant()).getFirst();
+        service.execute(second, new ActiveClaim(second, clock.instant()));
+
+        JobRun afterSecond = jobRunRepository.findById(run.getId()).orElseThrow();
+        assertEquals(RunState.DEAD, afterSecond.getState());
+        assertEquals(2, afterSecond.getAttemptCount());
+        assertNull(afterSecond.getNextAttemptAt());
+        List<JobRunAttempt> attempts =
+                attemptRepository.findByRunIdOrderByAttemptNoAsc(run.getId());
+        assertEquals(
+                List.of(AttemptStatus.TIMED_OUT, AttemptStatus.TIMED_OUT),
+                attempts.stream().map(JobRunAttempt::getStatus).toList());
+    }
+
     private void execute(ClaimedRun claim, JobHandler handler) {
-        RunExecutionService service =
-                new RunExecutionService(
-                        new JobHandlerRegistry(List.of(handler)),
-                        runCompletion,
-                        runLogRepository,
-                        secretRedactor,
-                        new ClaimRegistry(),
-                        clock,
-                        3600);
-        service.execute(claim, new ActiveClaim(claim, clock.instant()));
+        service(handler).execute(claim, new ActiveClaim(claim, clock.instant()));
+    }
+
+    private RunExecutionService service(JobHandler handler) {
+        return new RunExecutionService(
+                new JobHandlerRegistry(List.of(handler)),
+                runCompletion,
+                runLogRepository,
+                secretRedactor,
+                new ClaimRegistry(),
+                clock,
+                3600);
+    }
+
+    private static boolean releaseCountDown(CountDownLatch latch) {
+        return latch.getCount() == 0;
     }
 
     private Job createJob(int maxAttempts, int retryBackoffSeconds, int timeoutSeconds) {

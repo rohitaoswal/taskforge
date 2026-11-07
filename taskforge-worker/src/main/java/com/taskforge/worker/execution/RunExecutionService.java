@@ -18,6 +18,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -79,75 +83,175 @@ public final class RunExecutionService {
                         job.getParams(),
                         job.getTimeoutSeconds(),
                         logger);
+        JobHandler handler;
         try {
-            JobHandler handler = handlerRegistry.handlerFor(job.getJobType());
-            JobExecutionResult result = handler.execute(context);
+            handler = handlerRegistry.handlerFor(job.getJobType());
+        } catch (RuntimeException exception) {
+            claimRegistry.unregister(claim.runId());
+            finishFailure(
+                    claim,
+                    active,
+                    AttemptStatus.FAILED,
+                    false,
+                    describe(exception),
+                    logger,
+                    clock.instant());
+            return;
+        }
+
+        FutureTask<JobExecutionResult> task = new FutureTask<>(() -> handler.execute(context));
+        Thread handlerThread =
+                Thread.ofPlatform()
+                        .daemon()
+                        .name("taskforge-handler-" + claim.runId() + "-" + claim.attemptNo())
+                        .unstarted(task);
+        handlerThread.start();
+        try {
+            JobExecutionResult result = task.get(job.getTimeoutSeconds(), TimeUnit.SECONDS);
             claimRegistry.unregister(claim.runId());
             if (active.isClaimLost()) {
                 log.debug("Discarding result for lost claim on run {}", claim.runId());
                 return;
             }
-            String summary = redactAndTruncate(result.summary(), MAX_SUMMARY_BYTES);
-            if (summary == null || summary.isBlank()) {
-                summary = "Completed";
+            completeSuccess(claim, active, result, logger);
+        } catch (TimeoutException exception) {
+            task.cancel(true);
+            handlerThread.interrupt();
+            claimRegistry.unregister(claim.runId());
+            if (active.isClaimLost()) {
+                log.debug("Discarding timeout for lost claim on run {}", claim.runId());
+                return;
             }
-            String output = result.output();
-            output = output == null ? null : secretRedactor.redactText(output);
-            if (Utf8Text.exceeds(output, MAX_OUTPUT_BYTES)) {
-                throw JobExecutionException.nonRetryable("result output exceeds 1 MiB limit");
-            }
-            Instant finishedAt = clock.instant();
-            long durationMillis = elapsedMillis(active.startedAt(), finishedAt);
-            logger.info("Completed in " + durationMillis + " ms: " + summary);
-            flushLogs(claim, logger);
-            boolean completed =
-                    runCompletion.completeSuccess(
-                            claim.runId(),
-                            claim.attemptId(),
-                            claim.claimToken(),
-                            output,
-                            summary,
-                            finishedAt);
-            if (!completed) {
-                log.debug(
-                        "Fenced completion rejected for run {} attempt {}",
-                        claim.runId(),
-                        claim.attemptNo());
-            }
-        } catch (Exception exception) {
+            finishFailure(
+                    claim,
+                    active,
+                    AttemptStatus.TIMED_OUT,
+                    true,
+                    "Attempt timed out after " + job.getTimeoutSeconds() + "s",
+                    logger,
+                    clock.instant());
+        } catch (InterruptedException exception) {
+            task.cancel(true);
+            handlerThread.interrupt();
+            claimRegistry.unregister(claim.runId());
+            Thread.interrupted();
+            log.debug(
+                    "Execution wait interrupted for run {} attempt {}; leaving recovery to the lease reaper",
+                    claim.runId(),
+                    claim.attemptNo());
+        } catch (ExecutionException exception) {
             claimRegistry.unregister(claim.runId());
             if (active.isClaimLost()) {
                 log.debug("Discarding failure for lost claim on run {}", claim.runId());
                 return;
             }
-            Instant finishedAt = clock.instant();
-            long durationMillis = elapsedMillis(active.startedAt(), finishedAt);
-            String error = redactAndTruncate(describe(exception), MAX_ERROR_BYTES);
-            logger.error("Failed in " + durationMillis + " ms: " + error);
-            flushLogs(claim, logger);
-            RetryDecision decision =
-                    RetryPolicy.decide(
-                            isRetryable(exception),
-                            claim.attemptNo(),
-                            claim.maxAttempts(),
-                            job.getRetryBackoffSeconds(),
-                            maxBackoffSeconds,
-                            finishedAt);
-            boolean completed =
-                    runCompletion.completeFailure(
-                            claim.runId(),
-                            claim.attemptId(),
-                            claim.claimToken(),
-                            AttemptStatus.FAILED,
-                            decision,
-                            error,
-                            finishedAt);
-            if (!completed) {
-                log.debug(
-                        "Fenced failure rejected for run {} attempt {}",
-                        claim.runId(),
-                        claim.attemptNo());
+            Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+            finishFailure(
+                    claim,
+                    active,
+                    AttemptStatus.FAILED,
+                    isRetryable(cause),
+                    describe(cause),
+                    logger,
+                    clock.instant());
+        } catch (RuntimeException exception) {
+            claimRegistry.unregister(claim.runId());
+            if (active.isClaimLost()) {
+                log.debug("Discarding failure for lost claim on run {}", claim.runId());
+                return;
             }
+            finishFailure(
+                    claim,
+                    active,
+                    AttemptStatus.FAILED,
+                    isRetryable(exception),
+                    describe(exception),
+                    logger,
+                    clock.instant());
+        }
+    }
+
+    private void completeSuccess(
+            ClaimedRun claim,
+            ActiveClaim active,
+            JobExecutionResult result,
+            BufferedJobLogger logger) {
+        String summary = redactAndTruncate(result.summary(), MAX_SUMMARY_BYTES);
+        if (summary == null || summary.isBlank()) {
+            summary = "Completed";
+        }
+        String output = result.output();
+        output = output == null ? null : secretRedactor.redactText(output);
+        if (Utf8Text.exceeds(output, MAX_OUTPUT_BYTES)) {
+            finishFailure(
+                    claim,
+                    active,
+                    AttemptStatus.FAILED,
+                    false,
+                    "result output exceeds 1 MiB limit",
+                    logger,
+                    clock.instant());
+            return;
+        }
+        Instant finishedAt = clock.instant();
+        long durationMillis = elapsedMillis(active.startedAt(), finishedAt);
+        logger.info("Completed in " + durationMillis + " ms: " + summary);
+        flushLogs(claim, logger);
+        boolean completed =
+                runCompletion.completeSuccess(
+                        claim.runId(),
+                        claim.attemptId(),
+                        claim.claimToken(),
+                        output,
+                        summary,
+                        finishedAt);
+        if (!completed) {
+            log.debug(
+                    "Fenced completion rejected for run {} attempt {}",
+                    claim.runId(),
+                    claim.attemptNo());
+        }
+    }
+
+    private void finishFailure(
+            ClaimedRun claim,
+            ActiveClaim active,
+            AttemptStatus attemptStatus,
+            boolean retryable,
+            String rawError,
+            BufferedJobLogger logger,
+            Instant finishedAt) {
+        if (active.isClaimLost()) {
+            log.debug("Discarding failure for lost claim on run {}", claim.runId());
+            return;
+        }
+        long durationMillis = elapsedMillis(active.startedAt(), finishedAt);
+        String error = redactAndTruncate(rawError, MAX_ERROR_BYTES);
+        String label = attemptStatus == AttemptStatus.TIMED_OUT ? "Timed out in " : "Failed in ";
+        logger.error(label + durationMillis + " ms: " + error);
+        flushLogs(claim, logger);
+        RetryDecision decision =
+                RetryPolicy.decide(
+                        retryable,
+                        claim.attemptNo(),
+                        claim.maxAttempts(),
+                        claim.job().getRetryBackoffSeconds(),
+                        maxBackoffSeconds,
+                        finishedAt);
+        boolean completed =
+                runCompletion.completeFailure(
+                        claim.runId(),
+                        claim.attemptId(),
+                        claim.claimToken(),
+                        attemptStatus,
+                        decision,
+                        error,
+                        finishedAt);
+        if (!completed) {
+            log.debug(
+                    "Fenced failure rejected for run {} attempt {}",
+                    claim.runId(),
+                    claim.attemptNo());
         }
     }
 
