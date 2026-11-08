@@ -4,6 +4,8 @@ import com.taskforge.core.model.RunLog;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 public interface RunLogRepository extends JpaRepository<RunLog, Long> {
 
     List<RunLog> findByRunIdOrderByIdAsc(UUID runId);
+
+    Page<RunLog> findByRunId(UUID runId, Pageable pageable);
 
     List<RunLog> findByAttemptIdOrderByIdAsc(Long attemptId);
 

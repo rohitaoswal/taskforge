@@ -3,6 +3,7 @@ package com.taskforge.api.job.dto;
 import com.taskforge.core.model.JobRun;
 import com.taskforge.core.model.RunState;
 import com.taskforge.core.model.TriggerKind;
+import com.taskforge.core.persistence.JobRunSummary;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -15,6 +16,8 @@ public record JobRunResponse(
         int attemptCount,
         int maxAttempts,
         Instant nextAttemptAt,
+        Instant startedAt,
+        Instant finishedAt,
         Instant createdAt,
         Instant updatedAt) {
 
@@ -28,7 +31,25 @@ public record JobRunResponse(
                 run.getAttemptCount(),
                 run.getMaxAttempts(),
                 run.getNextAttemptAt(),
+                run.getStartedAt(),
+                run.getFinishedAt(),
                 run.getCreatedAt(),
                 run.getUpdatedAt());
+    }
+
+    public static JobRunResponse from(JobRunSummary run) {
+        return new JobRunResponse(
+                run.id(),
+                run.jobId(),
+                run.triggerKind(),
+                run.scheduledFor(),
+                run.state(),
+                run.attemptCount(),
+                run.maxAttempts(),
+                run.nextAttemptAt(),
+                run.startedAt(),
+                run.finishedAt(),
+                run.createdAt(),
+                run.updatedAt());
     }
 }
