@@ -22,6 +22,7 @@ import com.taskforge.worker.support.Await;
 import com.taskforge.worker.support.MutableClock;
 import com.taskforge.worker.support.MutableClockConfig;
 import com.taskforge.worker.support.PostgresTestSupport;
+import com.taskforge.core.time.ClockTimeSource;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -134,7 +135,12 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
                 new WorkerIdentity(UUID.randomUUID(), "runtime-host", 999, "test");
         HeartbeatService heartbeatService =
                 new HeartbeatService(
-                        workerRegistry, leaseRenewer, claimRegistry, identity, properties, clock);
+                        workerRegistry,
+                        leaseRenewer,
+                        claimRegistry,
+                        identity,
+                        properties,
+                        new ClockTimeSource(clock));
         WorkerRuntime runtime =
                 new WorkerRuntime(
                         properties,
@@ -145,7 +151,7 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
                         runClaimer,
                         runExecutionService,
                         claimRegistry,
-                        clock);
+                        new ClockTimeSource(clock));
 
         runtime.start();
         try {
@@ -191,7 +197,12 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
                 new WorkerIdentity(UUID.randomUUID(), "missing-host", 7, "test");
         HeartbeatService service =
                 new HeartbeatService(
-                        workerRegistry, leaseRenewer, claimRegistry, identity, properties, clock);
+                        workerRegistry,
+                        leaseRenewer,
+                        claimRegistry,
+                        identity,
+                        properties,
+                        new ClockTimeSource(clock));
 
         service.heartbeatOnce();
 

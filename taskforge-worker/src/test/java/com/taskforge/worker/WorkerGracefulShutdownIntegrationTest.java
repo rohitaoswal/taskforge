@@ -42,6 +42,7 @@ import com.taskforge.worker.support.Await;
 import com.taskforge.worker.support.MutableClock;
 import com.taskforge.worker.support.MutableClockConfig;
 import com.taskforge.worker.support.PostgresTestSupport;
+import com.taskforge.core.time.ClockTimeSource;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -181,18 +182,22 @@ class WorkerGracefulShutdownIntegrationTest extends PostgresTestSupport {
                         claimRegistry,
                         identity,
                         properties,
-                        clock);
+                        new ClockTimeSource(clock));
         WorkerRuntime runtime =
                 new WorkerRuntime(
                         properties,
                         identity,
                         workerRegistry,
                         heartbeatService,
-                        new LeaseReaper(runReaper, workerRegistry, properties, clock),
+                        new LeaseReaper(
+                                runReaper,
+                                workerRegistry,
+                                properties,
+                                new ClockTimeSource(clock)),
                         runClaimer,
                         executionService,
                         claimRegistry,
-                        clock);
+                        new ClockTimeSource(clock));
 
         Job job =
                 jobRepository.saveAndFlush(

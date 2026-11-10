@@ -2,21 +2,28 @@ package com.taskforge.worker.execution;
 
 import com.taskforge.core.execution.JobLogger;
 import com.taskforge.core.model.LogLevel;
+import com.taskforge.core.time.ClockTimeSource;
+import com.taskforge.core.time.TimeSource;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public final class BufferedJobLogger implements JobLogger {
 
     private static final int MAX_ENTRIES = 1000;
 
-    private final Clock clock;
+    private final TimeSource timeSource;
     private final List<Entry> entries = new ArrayList<>();
     private boolean truncated;
 
     public BufferedJobLogger(Clock clock) {
-        this.clock = clock;
+        this(new ClockTimeSource(clock));
+    }
+
+    public BufferedJobLogger(TimeSource timeSource) {
+        this.timeSource = Objects.requireNonNull(timeSource, "timeSource must not be null");
     }
 
     @Override
@@ -44,13 +51,13 @@ public final class BufferedJobLogger implements JobLogger {
                 truncated = true;
                 entries.add(
                         new Entry(
-                                clock.instant(),
+                                timeSource.now(),
                                 LogLevel.WARN,
                                 "Additional log lines were truncated"));
             }
             return;
         }
-        entries.add(new Entry(clock.instant(), level, message == null ? "" : message));
+        entries.add(new Entry(timeSource.now(), level, message == null ? "" : message));
     }
 
     public record Entry(Instant timestamp, LogLevel level, String message) {

@@ -7,6 +7,8 @@ import com.taskforge.core.persistence.RunReaper;
 import com.taskforge.core.persistence.WorkerRegistry;
 import com.taskforge.core.repository.JobRepository;
 import com.taskforge.core.repository.RunLogRepository;
+import com.taskforge.core.time.DatabaseTimeSource;
+import com.taskforge.core.time.TimeSource;
 import com.taskforge.core.validation.HttpAllowListPolicy;
 import com.taskforge.core.validation.SecretRedactor;
 import com.taskforge.worker.WorkerRuntime;
@@ -32,6 +34,11 @@ public class WorkerConfig {
     @Bean
     public Clock clock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    public TimeSource timeSource(NamedParameterJdbcTemplate jdbc) {
+        return new DatabaseTimeSource(jdbc);
     }
 
     @Bean
@@ -70,8 +77,8 @@ public class WorkerConfig {
             RunReaper runReaper,
             WorkerRegistry workerRegistry,
             WorkerProperties properties,
-            Clock clock) {
-        return new LeaseReaper(runReaper, workerRegistry, properties, clock);
+            TimeSource timeSource) {
+        return new LeaseReaper(runReaper, workerRegistry, properties, timeSource);
     }
 
     @Bean
@@ -105,7 +112,7 @@ public class WorkerConfig {
             RunLogRepository runLogRepository,
             SecretRedactor secretRedactor,
             ClaimRegistry claimRegistry,
-            Clock clock,
+            TimeSource timeSource,
             WorkerProperties properties) {
         return new RunExecutionService(
                 handlerRegistry,
@@ -113,7 +120,7 @@ public class WorkerConfig {
                 runLogRepository,
                 secretRedactor,
                 claimRegistry,
-                clock,
+                timeSource,
                 properties.maxBackoffSeconds());
     }
 
@@ -124,9 +131,9 @@ public class WorkerConfig {
             ClaimRegistry claimRegistry,
             WorkerIdentity identity,
             WorkerProperties properties,
-            Clock clock) {
+            TimeSource timeSource) {
         return new HeartbeatService(
-                workerRegistry, leaseRenewer, claimRegistry, identity, properties, clock);
+                workerRegistry, leaseRenewer, claimRegistry, identity, properties, timeSource);
     }
 
     @Bean
@@ -139,7 +146,7 @@ public class WorkerConfig {
             RunClaimer runClaimer,
             RunExecutionService executionService,
             ClaimRegistry claimRegistry,
-            Clock clock) {
+            TimeSource timeSource) {
         return new WorkerRuntime(
                 properties,
                 identity,
@@ -149,6 +156,6 @@ public class WorkerConfig {
                 runClaimer,
                 executionService,
                 claimRegistry,
-                clock);
+                timeSource);
     }
 }

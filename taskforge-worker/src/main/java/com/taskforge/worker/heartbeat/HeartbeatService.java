@@ -3,11 +3,11 @@ package com.taskforge.worker.heartbeat;
 import com.taskforge.core.execution.ClaimedRun;
 import com.taskforge.core.persistence.RunLeaseRenewer;
 import com.taskforge.core.persistence.WorkerRegistry;
+import com.taskforge.core.time.TimeSource;
 import com.taskforge.worker.config.WorkerIdentity;
 import com.taskforge.worker.config.WorkerProperties;
 import com.taskforge.worker.execution.ActiveClaim;
 import com.taskforge.worker.execution.ClaimRegistry;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -22,7 +22,7 @@ public class HeartbeatService {
     private final ClaimRegistry claimRegistry;
     private final WorkerIdentity identity;
     private final WorkerProperties properties;
-    private final Clock clock;
+    private final TimeSource timeSource;
 
     public HeartbeatService(
             WorkerRegistry workerRegistry,
@@ -30,13 +30,13 @@ public class HeartbeatService {
             ClaimRegistry claimRegistry,
             WorkerIdentity identity,
             WorkerProperties properties,
-            Clock clock) {
+            TimeSource timeSource) {
         this.workerRegistry = Objects.requireNonNull(workerRegistry, "workerRegistry must not be null");
         this.leaseRenewer = Objects.requireNonNull(leaseRenewer, "leaseRenewer must not be null");
         this.claimRegistry = Objects.requireNonNull(claimRegistry, "claimRegistry must not be null");
         this.identity = Objects.requireNonNull(identity, "identity must not be null");
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.timeSource = Objects.requireNonNull(timeSource, "timeSource must not be null");
     }
 
     public void register() {
@@ -45,11 +45,11 @@ public class HeartbeatService {
                 identity.hostname(),
                 identity.pid(),
                 identity.version(),
-                clock.instant());
+                timeSource.now());
     }
 
     public void heartbeatOnce() {
-        Instant now = clock.instant();
+        Instant now = timeSource.now();
         int updated = workerRegistry.touchHeartbeat(identity.workerId(), now);
         if (updated == 0) {
             log.debug(

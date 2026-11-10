@@ -12,6 +12,8 @@ import com.taskforge.core.model.AttemptStatus;
 import com.taskforge.core.execution.ClaimedRun;
 import com.taskforge.core.persistence.RunCompletion;
 import com.taskforge.core.repository.RunLogRepository;
+import com.taskforge.core.time.ClockTimeSource;
+import com.taskforge.core.time.TimeSource;
 import com.taskforge.core.validation.SecretRedactor;
 import com.taskforge.worker.handler.JobHandlerRegistry;
 import java.time.Clock;
@@ -39,7 +41,7 @@ public final class RunExecutionService {
     private final RunLogRepository runLogRepository;
     private final SecretRedactor secretRedactor;
     private final ClaimRegistry claimRegistry;
-    private final Clock clock;
+    private final TimeSource timeSource;
     private final int maxBackoffSeconds;
 
     public RunExecutionService(
@@ -50,6 +52,24 @@ public final class RunExecutionService {
             ClaimRegistry claimRegistry,
             Clock clock,
             int maxBackoffSeconds) {
+        this(
+                handlerRegistry,
+                runCompletion,
+                runLogRepository,
+                secretRedactor,
+                claimRegistry,
+                new ClockTimeSource(clock),
+                maxBackoffSeconds);
+    }
+
+    public RunExecutionService(
+            JobHandlerRegistry handlerRegistry,
+            RunCompletion runCompletion,
+            RunLogRepository runLogRepository,
+            SecretRedactor secretRedactor,
+            ClaimRegistry claimRegistry,
+            TimeSource timeSource,
+            int maxBackoffSeconds) {
         this.handlerRegistry =
                 Objects.requireNonNull(handlerRegistry, "handlerRegistry must not be null");
         this.runCompletion = Objects.requireNonNull(runCompletion, "runCompletion must not be null");
@@ -58,14 +78,14 @@ public final class RunExecutionService {
         this.secretRedactor = Objects.requireNonNull(secretRedactor, "secretRedactor must not be null");
         this.claimRegistry =
                 Objects.requireNonNull(claimRegistry, "claimRegistry must not be null");
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.timeSource = Objects.requireNonNull(timeSource, "timeSource must not be null");
         this.maxBackoffSeconds = maxBackoffSeconds;
     }
 
     public void execute(ClaimedRun claim, ActiveClaim active) {
         Objects.requireNonNull(claim, "claim must not be null");
         Objects.requireNonNull(active, "active must not be null");
-        BufferedJobLogger logger = new BufferedJobLogger(clock);
+        BufferedJobLogger logger = new BufferedJobLogger(timeSource);
         Job job = claim.job();
         logger.info(
                 "Starting attempt "
@@ -95,7 +115,7 @@ public final class RunExecutionService {
                     false,
                     describe(exception),
                     logger,
-                    clock.instant());
+                    timeSource.now());
             return;
         }
 
@@ -129,7 +149,7 @@ public final class RunExecutionService {
                     true,
                     "Attempt timed out after " + job.getTimeoutSeconds() + "s",
                     logger,
-                    clock.instant());
+                    timeSource.now());
         } catch (InterruptedException exception) {
             task.cancel(true);
             handlerThread.interrupt();
@@ -153,7 +173,7 @@ public final class RunExecutionService {
                     isRetryable(cause),
                     describe(cause),
                     logger,
-                    clock.instant());
+                    timeSource.now());
         } catch (RuntimeException exception) {
             claimRegistry.unregister(claim.runId());
             if (active.isClaimLost()) {
@@ -167,7 +187,7 @@ public final class RunExecutionService {
                     isRetryable(exception),
                     describe(exception),
                     logger,
-                    clock.instant());
+                    timeSource.now());
         }
     }
 
@@ -190,10 +210,10 @@ public final class RunExecutionService {
                     false,
                     "result output exceeds 1 MiB limit",
                     logger,
-                    clock.instant());
+                    timeSource.now());
             return;
         }
-        Instant finishedAt = clock.instant();
+        Instant finishedAt = timeSource.now();
         long durationMillis = elapsedMillis(active.startedAt(), finishedAt);
         logger.info("Completed in " + durationMillis + " ms: " + summary);
         flushLogs(claim, logger);

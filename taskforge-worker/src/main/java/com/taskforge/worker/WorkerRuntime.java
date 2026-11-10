@@ -3,6 +3,7 @@ package com.taskforge.worker;
 import com.taskforge.core.execution.ClaimedRun;
 import com.taskforge.core.persistence.RunClaimer;
 import com.taskforge.core.persistence.WorkerRegistry;
+import com.taskforge.core.time.TimeSource;
 import com.taskforge.worker.config.WorkerIdentity;
 import com.taskforge.worker.config.WorkerProperties;
 import com.taskforge.worker.execution.ActiveClaim;
@@ -10,7 +11,7 @@ import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.heartbeat.HeartbeatService;
 import com.taskforge.worker.recovery.LeaseReaper;
-import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executors;
@@ -39,7 +40,7 @@ public class WorkerRuntime implements SmartLifecycle {
     private final RunClaimer runClaimer;
     private final RunExecutionService executionService;
     private final ClaimRegistry claimRegistry;
-    private final Clock clock;
+    private final TimeSource timeSource;
     private final Object stateLock = new Object();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicInteger inFlight = new AtomicInteger(0);
@@ -59,7 +60,7 @@ public class WorkerRuntime implements SmartLifecycle {
             RunClaimer runClaimer,
             RunExecutionService executionService,
             ClaimRegistry claimRegistry,
-            Clock clock) {
+            TimeSource timeSource) {
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.identity = Objects.requireNonNull(identity, "identity must not be null");
         this.workerRegistry = Objects.requireNonNull(workerRegistry, "workerRegistry must not be null");
@@ -71,7 +72,7 @@ public class WorkerRuntime implements SmartLifecycle {
                 Objects.requireNonNull(executionService, "executionService must not be null");
         this.claimRegistry =
                 Objects.requireNonNull(claimRegistry, "claimRegistry must not be null");
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.timeSource = Objects.requireNonNull(timeSource, "timeSource must not be null");
     }
 
     @Override
@@ -165,7 +166,7 @@ public class WorkerRuntime implements SmartLifecycle {
                 Thread.currentThread().interrupt();
             }
         }
-        workerRegistry.markStopped(identity.workerId(), clock.instant());
+        workerRegistry.markStopped(identity.workerId(), timeSource.now());
         log.info("Worker {} stopped", identity.workerId());
     }
 
@@ -224,20 +225,21 @@ public class WorkerRuntime implements SmartLifecycle {
                 return;
             }
             List<ClaimedRun> claimed;
+            Instant claimNow = timeSource.now();
             try {
                 claimed =
                         runClaimer.claim(
                                 identity.workerId(),
                                 available,
                                 properties.leaseDuration(),
-                                clock.instant());
+                                claimNow);
             } catch (RuntimeException exception) {
                 log.warn("Worker claim failed: {}", exception.getClass().getSimpleName());
                 log.debug("Worker claim failure detail", exception);
                 return;
             }
             for (ClaimedRun run : claimed) {
-                ActiveClaim active = new ActiveClaim(run, clock.instant());
+                ActiveClaim active = new ActiveClaim(run, claimNow);
                 claimRegistry.register(active);
                 inFlight.incrementAndGet();
                 try {
