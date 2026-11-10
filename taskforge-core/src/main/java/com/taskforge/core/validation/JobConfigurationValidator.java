@@ -88,13 +88,10 @@ public final class JobConfigurationValidator {
         if (url != null) {
             try {
                 URI uri = new URI(url);
-                String scheme = uri.getScheme();
-                if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
-                    errors.put("params.url", "URL must use http or https");
-                } else if (uri.getHost() == null || uri.getUserInfo() != null) {
-                    errors.put("params.url", "URL must contain a host and no user info");
-                } else if (!allowListPolicy.isAllowed(uri)) {
-                    errors.put("params.url", "URL host is not in the allow-list");
+                try {
+                    allowListPolicy.validate(uri);
+                } catch (HttpTargetDeniedException exception) {
+                    errors.put("params.url", exception.getMessage());
                 }
             } catch (URISyntaxException exception) {
                 errors.put("params.url", "URL is not valid");

@@ -6,13 +6,9 @@ import com.taskforge.core.execution.JobExecutionResult;
 import com.taskforge.core.execution.JobHandler;
 import com.taskforge.core.model.JobType;
 import com.taskforge.core.validation.HttpAllowListPolicy;
-import java.io.IOException;
-import java.io.InputStream;
+import com.taskforge.core.validation.HttpTargetDeniedException;
+import com.taskforge.core.validation.ValidatedHttpTarget;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -23,7 +19,6 @@ import java.util.Set;
 
 public final class HttpJobHandler implements JobHandler {
 
-    private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     private static final int MAX_REQUEST_BYTES = 1024 * 1024;
     private static final Set<String> ALLOWED_METHODS =
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
@@ -31,7 +26,8 @@ public final class HttpJobHandler implements JobHandler {
     private final HttpAllowListPolicy allowListPolicy;
 
     public HttpJobHandler(HttpAllowListPolicy allowListPolicy) {
-        this.allowListPolicy = Objects.requireNonNull(allowListPolicy, "allowListPolicy must not be null");
+        this.allowListPolicy =
+                Objects.requireNonNull(allowListPolicy, "allowListPolicy must not be null");
     }
 
     @Override
@@ -42,91 +38,73 @@ public final class HttpJobHandler implements JobHandler {
     @Override
     public JobExecutionResult execute(JobExecutionContext context) throws Exception {
         URI uri = parseUri(context.params().get("url"));
-        // Session D extension point: this host-only allow-list check is deliberately
-        // minimal. The full policy must resolve every IPv4/IPv6 address, reject
-        // private/loopback/link-local ranges and re-validate redirects before any
-        // connection or redirect hop is opened.
-        if (!allowListPolicy.isAllowed(uri)) {
-            throw JobExecutionException.nonRetryable(
-                    "HTTP target host is not allow-listed: " + String.valueOf(uri.getHost()));
+        ValidatedHttpTarget target;
+        try {
+            target = allowListPolicy.validate(uri);
+        } catch (HttpTargetDeniedException exception) {
+            throw JobExecutionException.nonRetryable(exception.getMessage(), exception);
         }
         String method = method(context.params());
-        Map<String, String> headers = headers(context.params());
         String body = body(context.params());
-        if (body != null
-                && body.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
+        byte[] requestBody = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
+        if (requestBody.length > MAX_REQUEST_BYTES) {
             throw JobExecutionException.nonRetryable("HTTP request body exceeds 1 MiB limit");
         }
-
+        Map<String, String> headers = outboundHeaders(context);
         Duration timeout = Duration.ofSeconds(context.timeoutSeconds());
-        HttpRequest.BodyPublisher bodyPublisher =
-                body == null || body.isEmpty()
-                        ? HttpRequest.BodyPublishers.noBody()
-                        : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8);
-        HttpRequest request;
-        try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout);
-            Map<String, String> lowerCaseNames = new LinkedHashMap<>();
-            for (Map.Entry<String, String> header : headers.entrySet()) {
-                builder.header(header.getKey(), header.getValue());
-                lowerCaseNames.put(
-                        header.getKey().toLowerCase(Locale.ROOT), header.getValue());
-            }
-            if (!lowerCaseNames.containsKey("idempotency-key")) {
-                builder.header("Idempotency-Key", context.runId().toString());
-            }
-            if (!lowerCaseNames.containsKey("x-taskforge-job-id")) {
-                builder.header("X-TaskForge-Job-Id", context.jobId().toString());
-            }
-            if (!lowerCaseNames.containsKey("x-taskforge-attempt-no")) {
-                builder.header("X-TaskForge-Attempt-No", Integer.toString(context.attemptNo()));
-            }
-            builder.method(method, bodyPublisher);
-            request = builder.build();
-        } catch (IllegalArgumentException exception) {
+        String safeTarget = safeTarget(uri);
+
+        context.logger().info("Sending " + method + " " + safeTarget);
+        PinnedHttpClient.Response response =
+                PinnedHttpClient.send(target, method, headers, requestBody, timeout);
+        int status = response.statusCode();
+        if (status >= 300 && status < 400) {
+            context.logger().error("Received HTTP " + status + " redirect from " + safeTarget);
             throw JobExecutionException.nonRetryable(
-                    "HTTP request parameters are not valid", exception);
+                    "HTTP redirects are not allowed (status " + status + ")");
         }
+        if (status < 200 || status >= 300) {
+            context.logger().error("Received HTTP " + status + " from " + safeTarget);
+            boolean retryable = status == 429 || status >= 500;
+            throw new JobExecutionException(
+                    "HTTP request failed with status " + status + " for " + safeTarget,
+                    null,
+                    retryable);
+        }
+        context.logger().info("Received HTTP " + status + " from " + safeTarget);
+        return new JobExecutionResult(
+                "HTTP " + status, new String(response.body(), StandardCharsets.UTF_8));
+    }
 
-        String target = safeTarget(uri);
-        context.logger().info("Sending " + method + " " + target);
-        try (HttpClient client =
-                HttpClient.newBuilder()
-                        .connectTimeout(timeout)
-                        .followRedirects(HttpClient.Redirect.NEVER)
-                        .build()) {
-            HttpResponse<InputStream> response;
-            try {
-                response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            } catch (HttpTimeoutException exception) {
-                throw new JobExecutionException(
-                        "HTTP request timed out after " + timeout.toSeconds() + "s", exception);
-            } catch (IOException exception) {
-                throw new JobExecutionException(
-                        "HTTP request failed: " + describe(exception), exception);
+    private static Map<String, String> outboundHeaders(JobExecutionContext context)
+            throws JobExecutionException {
+        Object rawHeaders = context.params().get("headers");
+        Map<String, String> result = new LinkedHashMap<>();
+        if (rawHeaders != null) {
+            if (!(rawHeaders instanceof Map<?, ?> headers)) {
+                throw JobExecutionException.nonRetryable("params.headers must be an object");
             }
-
-            int status = response.statusCode();
-            try (InputStream stream = response.body()) {
-                if (status < 200 || status >= 300) {
-                    stream.readNBytes(1024);
-                    context.logger().error("Received HTTP " + status + " from " + target);
-                    boolean retryable = status == 429 || status >= 500;
-                    throw new JobExecutionException(
-                            "HTTP request failed with status " + status + " for " + target,
-                            null,
-                            retryable);
-                }
-                byte[] bytes = stream.readNBytes(MAX_RESPONSE_BYTES + 1);
-                if (bytes.length > MAX_RESPONSE_BYTES) {
+            for (Map.Entry<?, ?> entry : headers.entrySet()) {
+                if (!(entry.getKey() instanceof String name)
+                        || !(entry.getValue() instanceof String value)) {
                     throw JobExecutionException.nonRetryable(
-                            "HTTP response body exceeds 1 MiB limit");
+                            "params.headers must contain string values");
                 }
-                context.logger().info("Received HTTP " + status + " from " + target);
-                return new JobExecutionResult(
-                        "HTTP " + status, new String(bytes, StandardCharsets.UTF_8));
+                if (!isManagedHeader(name)) {
+                    result.put(name, value);
+                }
             }
         }
+        result.put("Idempotency-Key", context.runId().toString());
+        result.put("X-TaskForge-Job-Id", context.jobId().toString());
+        result.put("X-TaskForge-Attempt-No", Integer.toString(context.attemptNo()));
+        return result;
+    }
+
+    private static boolean isManagedHeader(String name) {
+        return "idempotency-key".equalsIgnoreCase(name)
+                || "x-taskforge-job-id".equalsIgnoreCase(name)
+                || "x-taskforge-attempt-no".equalsIgnoreCase(name);
     }
 
     private static URI parseUri(Object rawUrl) throws JobExecutionException {
@@ -134,11 +112,7 @@ public final class HttpJobHandler implements JobHandler {
             throw JobExecutionException.nonRetryable("params.url is required");
         }
         try {
-            URI uri = URI.create(url.trim());
-            if (!uri.isAbsolute() || uri.getHost() == null || uri.getUserInfo() != null) {
-                throw JobExecutionException.nonRetryable("params.url is not a valid HTTP URL");
-            }
-            return uri;
+            return URI.create(url.trim());
         } catch (IllegalArgumentException exception) {
             throw JobExecutionException.nonRetryable(
                     "params.url is not a valid HTTP URL", exception);
@@ -154,27 +128,6 @@ public final class HttpJobHandler implements JobHandler {
                     "HTTP method is not supported: " + normalized);
         }
         return normalized;
-    }
-
-    private static Map<String, String> headers(Map<String, Object> params)
-            throws JobExecutionException {
-        Object rawHeaders = params.get("headers");
-        if (rawHeaders == null) {
-            return Map.of();
-        }
-        if (!(rawHeaders instanceof Map<?, ?> headers)) {
-            throw JobExecutionException.nonRetryable("params.headers must be an object");
-        }
-        Map<String, String> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : headers.entrySet()) {
-            if (!(entry.getKey() instanceof String name)
-                    || !(entry.getValue() instanceof String value)) {
-                throw JobExecutionException.nonRetryable(
-                        "params.headers must contain string values");
-            }
-            result.put(name, value);
-        }
-        return result;
     }
 
     private static String body(Map<String, Object> params) throws JobExecutionException {
@@ -198,12 +151,5 @@ public final class HttpJobHandler implements JobHandler {
             target.append(uri.getPath());
         }
         return target.toString();
-    }
-
-    private static String describe(IOException exception) {
-        String message = exception.getMessage();
-        return message == null || message.isBlank()
-                ? exception.getClass().getSimpleName()
-                : exception.getClass().getSimpleName() + ": " + message;
     }
 }

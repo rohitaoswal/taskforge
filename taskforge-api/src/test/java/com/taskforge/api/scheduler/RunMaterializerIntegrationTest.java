@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.taskforge.api.support.PostgresTestSupport;
+import com.taskforge.api.support.TestHostResolverConfig;
 import com.taskforge.core.model.AppUser;
 import com.taskforge.core.model.Job;
 import com.taskforge.core.model.JobRun;
@@ -46,7 +47,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest
-@Import(RunMaterializerIntegrationTest.MutableClockConfig.class)
+@Import({RunMaterializerIntegrationTest.MutableClockConfig.class, TestHostResolverConfig.class})
 class RunMaterializerIntegrationTest extends PostgresTestSupport {
 
     private static final Instant NOW = Instant.parse("2026-12-21T10:00:00Z");

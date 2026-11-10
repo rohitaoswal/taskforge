@@ -1,6 +1,7 @@
 package com.taskforge.worker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,9 +12,11 @@ import com.taskforge.core.execution.JobExecutionContext;
 import com.taskforge.core.execution.JobExecutionResult;
 import com.taskforge.core.model.JobType;
 import com.taskforge.core.validation.HttpAllowListPolicy;
+import com.taskforge.core.validation.JobConfigurationValidator;
 import com.taskforge.worker.execution.BufferedJobLogger;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +24,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -40,6 +44,8 @@ class HttpJobHandlerTest {
     private static final AtomicReference<String> lastIdempotencyKey = new AtomicReference<>();
     private static final AtomicReference<String> lastJobIdHeader = new AtomicReference<>();
     private static final AtomicReference<String> lastAttemptHeader = new AtomicReference<>();
+    private static final ConcurrentLinkedQueue<String> idempotencyKeys =
+            new ConcurrentLinkedQueue<>();
 
     private HttpJobHandler handler;
 
@@ -50,6 +56,13 @@ class HttpJobHandlerTest {
         server.createContext("/fail", exchange -> respond(exchange, 503, "unavailable"));
         server.createContext("/too-many", exchange -> respond(exchange, 429, "slow down"));
         server.createContext("/bad-request", exchange -> respond(exchange, 400, "invalid"));
+        server.createContext(
+                "/redirect",
+                exchange -> {
+                    exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + port + "/ok");
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                });
         server.createContext(
                 "/slow",
                 exchange -> {
@@ -72,7 +85,7 @@ class HttpJobHandlerTest {
 
     @BeforeEach
     void reset() {
-        handler = new HttpJobHandler(new HttpAllowListPolicy(List.of("127.0.0.1")));
+        handler = new HttpJobHandler(new HttpAllowListPolicy(List.of("127.0.0.1"), true));
         okHits.set(0);
         lastMethod.set(null);
         lastBody.set(null);
@@ -80,6 +93,7 @@ class HttpJobHandlerTest {
         lastIdempotencyKey.set(null);
         lastJobIdHeader.set(null);
         lastAttemptHeader.set(null);
+        idempotencyKeys.clear();
     }
 
     @Test
@@ -183,6 +197,62 @@ class HttpJobHandlerTest {
     }
 
     @Test
+    void idempotencyKeyEqualsRunIdOnEveryRetryAttempt() throws Exception {
+        UUID runId = UUID.randomUUID();
+        JobExecutionContext first =
+                context(
+                        runId,
+                        url("/ok"),
+                        Map.of("headers", Map.of("Idempotency-Key", "caller-supplied")),
+                        1);
+        JobExecutionContext second = context(runId, url("/ok"), Map.of(), 2);
+
+        handler.execute(first);
+        handler.execute(second);
+
+        assertEquals(List.of(runId.toString(), runId.toString()), List.copyOf(idempotencyKeys));
+    }
+
+    @Test
+    void redirectResponseFailsAsNonRetryable() {
+        JobExecutionException exception =
+                assertThrows(
+                        JobExecutionException.class,
+                        () -> handler.execute(context(url("/redirect"), Map.of())));
+
+        assertTrue(exception.getMessage().contains("redirect"));
+        assertFalse(exception.isRetryable());
+    }
+
+    @Test
+    void dnsChangeAfterSaveIsRejectedBeforeConnecting() throws Exception {
+        AtomicReference<InetAddress> resolved =
+                new AtomicReference<>(InetAddress.getByName("93.184.216.34"));
+        HttpAllowListPolicy policy =
+                new HttpAllowListPolicy(
+                        List.of("api.example.com"), false, host -> List.of(resolved.get()));
+        JobConfigurationValidator validator = new JobConfigurationValidator(policy);
+        validator.validate(
+                JobType.HTTP,
+                Map.of("url", "https://api.example.com/hook"),
+                com.taskforge.core.model.ScheduleKind.MANUAL,
+                null,
+                null,
+                "UTC",
+                java.time.Instant.now(),
+                true);
+        resolved.set(InetAddress.getByName("127.0.0.1"));
+
+        JobExecutionException exception =
+                assertThrows(
+                        JobExecutionException.class,
+                        () -> new HttpJobHandler(policy).execute(context("https://api.example.com/hook", Map.of())));
+
+        assertTrue(exception.getMessage().contains("blocked address"));
+        assertFalse(exception.isRetryable());
+    }
+
+    @Test
     void unsupportedMethodFails() {
         JobExecutionContext context = context(url("/ok"), Map.of("method", "TRACE"));
 
@@ -203,12 +273,26 @@ class HttpJobHandlerTest {
 
     private static JobExecutionContext context(
             String url, Map<String, Object> extraParams, int timeoutSeconds) {
+        return context(UUID.randomUUID(), url, extraParams, 2, timeoutSeconds);
+    }
+
+    private static JobExecutionContext context(
+            UUID runId, String url, Map<String, Object> extraParams, int attemptNo) {
+        return context(runId, url, extraParams, attemptNo, 5);
+    }
+
+    private static JobExecutionContext context(
+            UUID runId,
+            String url,
+            Map<String, Object> extraParams,
+            int attemptNo,
+            int timeoutSeconds) {
         Map<String, Object> params = new java.util.LinkedHashMap<>(extraParams);
         params.put("url", url);
         return new JobExecutionContext(
+                runId,
                 UUID.randomUUID(),
-                UUID.randomUUID(),
-                2,
+                attemptNo,
                 JobType.HTTP,
                 params,
                 timeoutSeconds,
@@ -221,6 +305,7 @@ class HttpJobHandlerTest {
         lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
         lastCustomHeader.set(exchange.getRequestHeaders().getFirst("X-Custom"));
         lastIdempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+        idempotencyKeys.add(String.valueOf(lastIdempotencyKey.get()));
         lastJobIdHeader.set(exchange.getRequestHeaders().getFirst("X-TaskForge-Job-Id"));
         lastAttemptHeader.set(exchange.getRequestHeaders().getFirst("X-TaskForge-Attempt-No"));
         respond(exchange, 200, "hello");

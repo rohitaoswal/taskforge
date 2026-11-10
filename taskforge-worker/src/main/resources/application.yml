@@ -25,6 +25,7 @@ server:
 taskforge:
   http:
     allowed-hosts: ${TASKFORGE_HTTP_ALLOWED_HOSTS:}
+    allow-private-targets: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:false}
   worker:
     enabled: ${TASKFORGE_WORKER_ENABLED:true}
     poll-interval: ${TASKFORGE_WORKER_POLL_INTERVAL:2s}

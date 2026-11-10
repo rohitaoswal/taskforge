@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.taskforge.core.model.JobType;
 import com.taskforge.core.model.ScheduleKind;
+import java.net.InetAddress;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +19,10 @@ class JobConfigurationValidatorTest {
 
     private final JobConfigurationValidator validator =
             new JobConfigurationValidator(
-                    new HttpAllowListPolicy(List.of("api.example.com")));
+                    new HttpAllowListPolicy(
+                            List.of("api.example.com"),
+                            false,
+                            host -> List.of(InetAddress.getByName("93.184.216.34"))));
 
     @Test
     void validatesAllJobTypesAndScheduleKinds() {

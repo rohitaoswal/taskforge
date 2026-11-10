@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.taskforge.api.support.PostgresTestSupport;
+import com.taskforge.api.support.TestHostResolverConfig;
 import com.taskforge.core.model.AppUser;
 import com.taskforge.core.model.Job;
 import com.taskforge.core.repository.AppUserRepository;
@@ -45,7 +46,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(JobIntegrationTest.FixedClockConfig.class)
+@Import({JobIntegrationTest.FixedClockConfig.class, TestHostResolverConfig.class})
 class JobIntegrationTest extends PostgresTestSupport {
 
     private static final Instant NOW = Instant.parse("2026-12-21T10:00:00Z");

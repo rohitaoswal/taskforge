@@ -1,24 +1,127 @@
 package com.taskforge.core.validation;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.InetAddress;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class HttpAllowListPolicyTest {
 
-    private final HttpAllowListPolicy policy =
-            new HttpAllowListPolicy(List.of("api.example.com", ".allowed.example.com"));
+    private static final InetAddress PUBLIC_V4 = address("93.184.216.34");
+    private static final InetAddress PUBLIC_V6 = address("2606:2800:220:1:248:1893:25c8:1946");
 
     @Test
     void allowsExactHostsAndExplicitSuffixesOnly() {
+        HttpAllowListPolicy policy =
+                policy(Map.of("api.example.com", List.of(PUBLIC_V4), "jobs.allowed.example.com", List.of(PUBLIC_V6)));
+
         assertTrue(policy.isAllowed(URI.create("https://api.example.com/hook")));
         assertTrue(policy.isAllowed(URI.create("http://jobs.allowed.example.com/hook")));
         assertFalse(policy.isAllowed(URI.create("https://other.example.com/hook")));
         assertFalse(policy.isAllowed(URI.create("https://evil-allowed.example.com/hook")));
         assertFalse(policy.isAllowed(URI.create("ftp://api.example.com/hook")));
         assertFalse(policy.isAllowed(URI.create("https://user@api.example.com/hook")));
+    }
+
+    @Test
+    void deniesByDefaultAndRejectsEveryBlockedAddressFamily() {
+        assertFalse(new HttpAllowListPolicy(List.of("api.example.com")).allowsPrivateTargets());
+        assertRejected("https://api.example.com", address("127.0.0.1"));
+        assertRejected("https://api.example.com", address("10.0.0.5"));
+        assertRejected("https://api.example.com", address("172.16.0.5"));
+        assertRejected("https://api.example.com", address("192.168.1.5"));
+        assertRejected("https://api.example.com", address("169.254.169.254"));
+        assertRejected("https://api.example.com", address("::1"));
+        assertRejected("https://api.example.com", address("fc00::1"));
+        assertRejected("https://api.example.com", address("0.0.0.0"));
+    }
+
+    @Test
+    void requiresEveryResolvedAddressToBePublic() {
+        HttpAllowListPolicy policy =
+                policy(Map.of("api.example.com", List.of(PUBLIC_V4, address("127.0.0.1"))));
+
+        assertFalse(policy.isAllowed(URI.create("https://api.example.com/hook")));
+    }
+
+    @Test
+    void privateTestFlagAllowsLocalTargetsButNeverCloudMetadataOrLinkLocal() {
+        HttpAllowListPolicy policy =
+                new HttpAllowListPolicy(
+                        List.of("api.example.com"),
+                        true,
+                        host ->
+                                switch (host) {
+                                    case "loopback.example.com" -> List.of(address("127.0.0.1"));
+                                    case "private.example.com" -> List.of(address("10.0.0.1"));
+                                    case "api.example.com" -> List.of(PUBLIC_V4);
+                                    default -> List.of();
+                                });
+        HttpAllowListPolicy metadataPolicy =
+                new HttpAllowListPolicy(
+                        List.of("metadata.example.com"),
+                        true,
+                        host -> List.of(address("169.254.169.254")));
+
+        assertTrue(policy.allowsPrivateTargets());
+        assertTrue(
+                new HttpAllowListPolicy(
+                                List.of("local.example.com"),
+                                true,
+                                host -> List.of(address("127.0.0.1")))
+                        .isAllowed(URI.create("http://local.example.com/")));
+        assertTrue(
+                new HttpAllowListPolicy(
+                                List.of("private.example.com"),
+                                true,
+                                host -> List.of(address("10.0.0.1")))
+                        .isAllowed(URI.create("http://private.example.com/")));
+        assertFalse(metadataPolicy.isAllowed(URI.create("http://metadata.example.com/")));
+        assertFalse(
+                new HttpAllowListPolicy(
+                                List.of("link-local.example.com"),
+                                true,
+                                host -> List.of(address("fe80::1")))
+                        .isAllowed(URI.create("http://link-local.example.com/")));
+    }
+
+    @Test
+    void failsClosedWhenResolutionFails() {
+        HttpAllowListPolicy policy =
+                new HttpAllowListPolicy(
+                        List.of("api.example.com"),
+                        false,
+                        host -> {
+                            throw new java.net.UnknownHostException(host);
+                        });
+
+        assertThrows(
+                HttpTargetDeniedException.class,
+                () -> policy.validate(URI.create("https://api.example.com/hook")));
+    }
+
+    private static void assertRejected(String url, InetAddress resolved) {
+        HttpAllowListPolicy policy = policy(Map.of("api.example.com", List.of(resolved)));
+        assertFalse(policy.isAllowed(URI.create(url)), resolved.getHostAddress());
+    }
+
+    private static HttpAllowListPolicy policy(Map<String, List<InetAddress>> addresses) {
+        return new HttpAllowListPolicy(
+                List.of("api.example.com", ".allowed.example.com"),
+                false,
+                host -> addresses.getOrDefault(host, List.of()));
+    }
+
+    private static InetAddress address(String value) {
+        try {
+            return InetAddress.getByName(value);
+        } catch (java.net.UnknownHostException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 }

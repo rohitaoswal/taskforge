@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.taskforge.api.support.PostgresTestSupport;
+import com.taskforge.api.support.TestHostResolverConfig;
 import com.taskforge.core.model.AttemptStatus;
 import com.taskforge.core.model.JobRunAttempt;
 import com.taskforge.core.model.LogLevel;
@@ -25,10 +26,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest
+@Import(TestHostResolverConfig.class)
 class SchemaConstraintIntegrationTest extends PostgresTestSupport {
 
     private static final Instant T = Instant.parse("2026-12-22T10:00:00Z");

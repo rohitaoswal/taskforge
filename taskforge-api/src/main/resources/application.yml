@@ -25,6 +25,7 @@ server:
 taskforge:
   http:
     allowed-hosts: ${TASKFORGE_HTTP_ALLOWED_HOSTS:}
+    allow-private-targets: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:false}
   security:
     jwt:
       secret: ${TASKFORGE_JWT_SECRET}

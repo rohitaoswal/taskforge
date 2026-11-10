@@ -64,7 +64,11 @@ import org.springframework.test.context.TestPropertySource;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @Import(MutableClockConfig.class)
-@TestPropertySource(properties = "taskforge.http.allowed-hosts=127.0.0.1")
+@TestPropertySource(
+        properties = {
+            "taskforge.http.allowed-hosts=127.0.0.1",
+            "taskforge.http.allow-private-targets=true"
+        })
 class RunExecutionIntegrationTest extends PostgresTestSupport {
 
     private static final Instant NOW = MutableClockConfig.INITIAL;

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.taskforge.api.support.PostgresTestSupport;
+import com.taskforge.api.support.TestHostResolverConfig;
 import com.taskforge.core.model.AppUser;
 import com.taskforge.core.model.Role;
 import com.taskforge.core.repository.AppUserRepository;
@@ -20,12 +21,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(TestHostResolverConfig.class)
 class AuthIntegrationTest extends PostgresTestSupport {
 
     private static final String PASSWORD = "CorrectHorseBatteryStaple1";

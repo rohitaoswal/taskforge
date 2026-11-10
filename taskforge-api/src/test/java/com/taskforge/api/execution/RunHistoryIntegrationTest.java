@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.taskforge.api.support.PostgresTestSupport;
+import com.taskforge.api.support.TestHostResolverConfig;
 import com.taskforge.core.model.AppUser;
 import com.taskforge.core.repository.AppUserRepository;
 import java.time.Clock;
@@ -37,7 +38,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(RunHistoryIntegrationTest.FixedClockConfig.class)
+@Import({RunHistoryIntegrationTest.FixedClockConfig.class, TestHostResolverConfig.class})
 class RunHistoryIntegrationTest extends PostgresTestSupport {
 
     private static final Instant NOW = Instant.parse("2026-12-22T10:00:00Z");
