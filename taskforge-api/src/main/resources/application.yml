@@ -34,3 +34,5 @@ taskforge:
     tick-interval-ms: ${TASKFORGE_SCHEDULER_TICK_INTERVAL_MS:2000}
     batch-size: ${TASKFORGE_SCHEDULER_BATCH_SIZE:100}
     tick-enabled: ${TASKFORGE_SCHEDULER_TICK_ENABLED:true}
+  workers:
+    heartbeat-interval-seconds: ${TASKFORGE_WORKER_HEARTBEAT_INTERVAL_SECONDS:10}
