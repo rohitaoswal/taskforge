@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":taskforge-core"))
 
     implementation(libs.spring.boot.starter.webmvc)
+    implementation(libs.spring.boot.starter.mail)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     runtimeOnly(libs.postgresql)

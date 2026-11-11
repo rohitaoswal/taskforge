@@ -16,8 +16,6 @@ import org.springframework.scheduling.support.CronExpression;
 
 public final class JobConfigurationValidator {
 
-    private static final Pattern EMAIL_PATTERN =
-            Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final Pattern HEADER_NAME_PATTERN =
             Pattern.compile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$");
     private static final Set<String> HTTP_METHODS =
@@ -132,12 +130,27 @@ public final class JobConfigurationValidator {
     }
 
     private void validateEmail(Map<String, Object> params, Map<String, String> errors) {
-        String to = requiredString(params, "to", "params.to", 254, errors);
-        if (to != null && !EMAIL_PATTERN.matcher(to).matches()) {
-            errors.put("params.to", "Recipient email is not valid");
+        if (!params.containsKey("to")) {
+            errors.put("params.to", "to is required");
+        } else {
+            try {
+                EmailLimits.parseRecipients(params.get("to"));
+            } catch (IllegalArgumentException exception) {
+                errors.put("params.to", exception.getMessage());
+            }
         }
-        requiredString(params, "subject", "params.subject", 200, errors);
-        requiredString(params, "body", "params.body", 100_000, errors);
+        String subject = requiredString(params, "subject", "params.subject", 200, errors);
+        if (subject != null && !EmailLimits.validSubject(subject)) {
+            errors.put("params.subject", "subject contains invalid characters");
+        }
+        Object rawBody = params.get("body");
+        if (!(rawBody instanceof String body) || body.isBlank()) {
+            errors.put("params.body", "body is required");
+        } else if (!EmailLimits.validBody(body)) {
+            errors.put(
+                    "params.body",
+                    "body must be at most " + EmailLimits.MAX_BODY_BYTES + " UTF-8 bytes");
+        }
     }
 
     private void validateReport(Map<String, Object> params, Map<String, String> errors) {

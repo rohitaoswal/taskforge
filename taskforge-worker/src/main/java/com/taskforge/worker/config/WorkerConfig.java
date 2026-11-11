@@ -3,12 +3,14 @@ package com.taskforge.worker.config;
 import com.taskforge.core.persistence.RunClaimer;
 import com.taskforge.core.persistence.RunCompletion;
 import com.taskforge.core.persistence.RunLeaseRenewer;
+import com.taskforge.core.persistence.ReportDataReader;
 import com.taskforge.core.persistence.RunReaper;
 import com.taskforge.core.persistence.WorkerRegistry;
 import com.taskforge.core.repository.JobRepository;
 import com.taskforge.core.repository.RunLogRepository;
 import com.taskforge.core.time.DatabaseTimeSource;
 import com.taskforge.core.time.TimeSource;
+import com.taskforge.core.validation.HostResolver;
 import com.taskforge.core.validation.HttpAllowListPolicy;
 import com.taskforge.core.validation.SecretRedactor;
 import com.taskforge.worker.WorkerRuntime;
@@ -28,7 +30,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 @Configuration
-@EnableConfigurationProperties({WorkerProperties.class, HttpAllowListProperties.class})
+@EnableConfigurationProperties(
+        {WorkerProperties.class, HttpAllowListProperties.class, MailProperties.class})
 public class WorkerConfig {
 
     @Bean
@@ -87,8 +90,15 @@ public class WorkerConfig {
     }
 
     @Bean
-    public HttpAllowListPolicy httpAllowListPolicy(HttpAllowListProperties properties) {
-        return new HttpAllowListPolicy(properties.allowedHosts());
+    public HostResolver httpHostResolver() {
+        return HostResolver.system();
+    }
+
+    @Bean
+    public HttpAllowListPolicy httpAllowListPolicy(
+            HttpAllowListProperties properties, HostResolver hostResolver) {
+        return new HttpAllowListPolicy(
+                properties.allowedHosts(), properties.allowPrivateTargets(), hostResolver);
     }
 
     @Bean
@@ -97,12 +107,20 @@ public class WorkerConfig {
     }
 
     @Bean
-    public JobHandlerRegistry jobHandlerRegistry(HttpAllowListPolicy allowListPolicy) {
+    public ReportDataReader reportDataReader(NamedParameterJdbcTemplate jdbc) {
+        return new ReportDataReader(jdbc);
+    }
+
+    @Bean
+    public JobHandlerRegistry jobHandlerRegistry(
+            HttpAllowListPolicy allowListPolicy,
+            MailProperties mailProperties,
+            ReportDataReader reportDataReader) {
         return new JobHandlerRegistry(
                 List.of(
                         new HttpJobHandler(allowListPolicy),
-                        new EmailJobHandler(),
-                        new ReportJobHandler()));
+                        new EmailJobHandler(mailProperties),
+                        new ReportJobHandler(reportDataReader)));
     }
 
     @Bean

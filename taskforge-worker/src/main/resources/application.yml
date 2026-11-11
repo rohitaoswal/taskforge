@@ -26,6 +26,17 @@ taskforge:
   http:
     allowed-hosts: ${TASKFORGE_HTTP_ALLOWED_HOSTS:}
     allow-private-targets: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:false}
+  mail:
+    host: ${TASKFORGE_SMTP_HOST:localhost}
+    port: ${TASKFORGE_SMTP_PORT:1025}
+    username: ${TASKFORGE_SMTP_USERNAME:}
+    password: ${TASKFORGE_SMTP_PASSWORD:}
+    from: ${TASKFORGE_MAIL_FROM:taskforge@taskforge.local}
+    connection-timeout-ms: ${TASKFORGE_SMTP_CONNECTION_TIMEOUT_MS:5000}
+    read-timeout-ms: ${TASKFORGE_SMTP_READ_TIMEOUT_MS:5000}
+    write-timeout-ms: ${TASKFORGE_SMTP_WRITE_TIMEOUT_MS:5000}
+    max-recipients: ${TASKFORGE_MAIL_MAX_RECIPIENTS:10}
+    max-body-bytes: ${TASKFORGE_MAIL_MAX_BODY_BYTES:100000}
   worker:
     enabled: ${TASKFORGE_WORKER_ENABLED:true}
     poll-interval: ${TASKFORGE_WORKER_POLL_INTERVAL:2s}

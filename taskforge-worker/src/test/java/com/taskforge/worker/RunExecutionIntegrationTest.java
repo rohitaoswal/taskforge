@@ -230,25 +230,42 @@ class RunExecutionIntegrationTest extends PostgresTestSupport {
     }
 
     @Test
-    void emailAndReportHandlersFailWithClearNotImplementedErrors() {
+    void emailAndReportHandlersRejectInvalidConfigurationWithoutRetry() {
         Job emailJob =
                 createJob(
                         JobType.EMAIL,
-                        Map.of("to", "a@example.com", "subject", "s", "body", "b"),
+                        Map.of("subject", "s", "body", "b"),
                         5);
         ClaimedRun emailClaim = claimOne(emailJob);
         execute(emailClaim);
         JobRun emailRun = jobRunRepository.findById(emailClaim.runId()).orElseThrow();
         assertEquals(RunState.DEAD, emailRun.getState());
-        assertTrue(emailRun.getErrorMessage().contains("EMAIL handler is not implemented yet"));
+        assertTrue(emailRun.getErrorMessage().contains("to is required"));
 
         Job reportJob =
-                createJob(JobType.REPORT, Map.of("reportName", "daily"), 5);
+                createJob(JobType.REPORT, Map.of("reportName", "not-a-report"), 5);
         ClaimedRun reportClaim = claimOne(reportJob);
         execute(reportClaim);
         JobRun reportRun = jobRunRepository.findById(reportClaim.runId()).orElseThrow();
         assertEquals(RunState.DEAD, reportRun.getState());
-        assertTrue(reportRun.getErrorMessage().contains("REPORT handler is not implemented yet"));
+        assertTrue(reportRun.getErrorMessage().contains("not supported"));
+    }
+
+    @Test
+    void reportOutputIsByteIdenticalAcrossTwoExecutions() {
+        Job reportJob = createJob(JobType.REPORT, Map.of("reportName", "jobs-summary"), 5);
+        ClaimedRun firstClaim = claimOne(reportJob);
+        execute(firstClaim);
+        JobRun firstRun = jobRunRepository.findById(firstClaim.runId()).orElseThrow();
+        assertEquals(RunState.SUCCEEDED, firstRun.getState());
+
+        ClaimedRun secondClaim = claimOne(reportJob);
+        execute(secondClaim);
+        JobRun secondRun = jobRunRepository.findById(secondClaim.runId()).orElseThrow();
+        assertEquals(RunState.SUCCEEDED, secondRun.getState());
+
+        assertEquals(firstRun.getResultOutput(), secondRun.getResultOutput());
+        assertTrue(firstRun.getResultOutput().startsWith("job_id,name,job_type"));
     }
 
     @Test
