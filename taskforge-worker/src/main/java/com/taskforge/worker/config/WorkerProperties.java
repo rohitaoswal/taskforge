@@ -13,6 +13,7 @@ public record WorkerProperties(
         Duration reaperInterval,
         Integer reaperBatchSize,
         Integer maxBackoffSeconds,
+        Integer maxAbandonedThreads,
         String version) {
 
     public WorkerProperties {
@@ -39,6 +40,9 @@ public record WorkerProperties(
         }
         if (maxBackoffSeconds == null) {
             maxBackoffSeconds = 3600;
+        }
+        if (maxAbandonedThreads == null) {
+            maxAbandonedThreads = 10;
         }
         if (version == null || version.isBlank()) {
             version = "0.1.0-SNAPSHOT";
@@ -72,6 +76,10 @@ public record WorkerProperties(
         if (maxBackoffSeconds < 0) {
             throw new IllegalArgumentException(
                     "taskforge.worker.max-backoff-seconds must not be negative");
+        }
+        if (maxAbandonedThreads < 0 || maxAbandonedThreads > 256) {
+            throw new IllegalArgumentException(
+                    "taskforge.worker.max-abandoned-threads must be between 0 and 256");
         }
     }
 

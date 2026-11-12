@@ -14,6 +14,7 @@ import com.taskforge.core.validation.HostResolver;
 import com.taskforge.core.validation.HttpAllowListPolicy;
 import com.taskforge.core.validation.SecretRedactor;
 import com.taskforge.worker.WorkerRuntime;
+import com.taskforge.worker.execution.AbandonedThreadBudget;
 import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.handler.EmailJobHandler;
@@ -131,7 +132,8 @@ public class WorkerConfig {
             SecretRedactor secretRedactor,
             ClaimRegistry claimRegistry,
             TimeSource timeSource,
-            WorkerProperties properties) {
+            WorkerProperties properties,
+            AbandonedThreadBudget abandonedThreadBudget) {
         return new RunExecutionService(
                 handlerRegistry,
                 runCompletion,
@@ -139,7 +141,13 @@ public class WorkerConfig {
                 secretRedactor,
                 claimRegistry,
                 timeSource,
-                properties.maxBackoffSeconds());
+                properties.maxBackoffSeconds(),
+                abandonedThreadBudget);
+    }
+
+    @Bean
+    public AbandonedThreadBudget abandonedThreadBudget(WorkerProperties properties) {
+        return new AbandonedThreadBudget(properties.maxAbandonedThreads());
     }
 
     @Bean
@@ -164,7 +172,8 @@ public class WorkerConfig {
             RunClaimer runClaimer,
             RunExecutionService executionService,
             ClaimRegistry claimRegistry,
-            TimeSource timeSource) {
+            TimeSource timeSource,
+            AbandonedThreadBudget abandonedThreadBudget) {
         return new WorkerRuntime(
                 properties,
                 identity,
@@ -174,6 +183,7 @@ public class WorkerConfig {
                 runClaimer,
                 executionService,
                 claimRegistry,
-                timeSource);
+                timeSource,
+                abandonedThreadBudget);
     }
 }

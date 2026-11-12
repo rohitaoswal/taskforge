@@ -24,6 +24,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,6 +44,7 @@ public final class RunExecutionService {
     private final ClaimRegistry claimRegistry;
     private final TimeSource timeSource;
     private final int maxBackoffSeconds;
+    private final AbandonedThreadBudget abandonedThreadBudget;
 
     public RunExecutionService(
             JobHandlerRegistry handlerRegistry,
@@ -59,7 +61,8 @@ public final class RunExecutionService {
                 secretRedactor,
                 claimRegistry,
                 new ClockTimeSource(clock),
-                maxBackoffSeconds);
+                maxBackoffSeconds,
+                new AbandonedThreadBudget(10));
     }
 
     public RunExecutionService(
@@ -70,6 +73,26 @@ public final class RunExecutionService {
             ClaimRegistry claimRegistry,
             TimeSource timeSource,
             int maxBackoffSeconds) {
+        this(
+                handlerRegistry,
+                runCompletion,
+                runLogRepository,
+                secretRedactor,
+                claimRegistry,
+                timeSource,
+                maxBackoffSeconds,
+                new AbandonedThreadBudget(10));
+    }
+
+    public RunExecutionService(
+            JobHandlerRegistry handlerRegistry,
+            RunCompletion runCompletion,
+            RunLogRepository runLogRepository,
+            SecretRedactor secretRedactor,
+            ClaimRegistry claimRegistry,
+            TimeSource timeSource,
+            int maxBackoffSeconds,
+            AbandonedThreadBudget abandonedThreadBudget) {
         this.handlerRegistry =
                 Objects.requireNonNull(handlerRegistry, "handlerRegistry must not be null");
         this.runCompletion = Objects.requireNonNull(runCompletion, "runCompletion must not be null");
@@ -80,6 +103,8 @@ public final class RunExecutionService {
                 Objects.requireNonNull(claimRegistry, "claimRegistry must not be null");
         this.timeSource = Objects.requireNonNull(timeSource, "timeSource must not be null");
         this.maxBackoffSeconds = maxBackoffSeconds;
+        this.abandonedThreadBudget =
+                Objects.requireNonNull(abandonedThreadBudget, "abandonedThreadBudget must not be null");
     }
 
     public void execute(ClaimedRun claim, ActiveClaim active) {
@@ -119,7 +144,23 @@ public final class RunExecutionService {
             return;
         }
 
-        FutureTask<JobExecutionResult> task = new FutureTask<>(() -> handler.execute(context));
+        Object abandonLock = new Object();
+        AtomicBoolean abandoned = new AtomicBoolean(false);
+        AtomicBoolean handlerFinished = new AtomicBoolean(false);
+        FutureTask<JobExecutionResult> task =
+                new FutureTask<>(
+                        () -> {
+                            try {
+                                return handler.execute(context);
+                            } finally {
+                                synchronized (abandonLock) {
+                                    handlerFinished.set(true);
+                                    if (abandoned.compareAndSet(true, false)) {
+                                        abandonedThreadBudget.release();
+                                    }
+                                }
+                            }
+                        });
         Thread handlerThread =
                 Thread.ofPlatform()
                         .daemon()
@@ -137,6 +178,18 @@ public final class RunExecutionService {
         } catch (TimeoutException exception) {
             task.cancel(true);
             handlerThread.interrupt();
+            synchronized (abandonLock) {
+                if (!handlerFinished.get()) {
+                    if (abandonedThreadBudget.tryReserve()) {
+                        abandoned.set(true);
+                    } else {
+                        log.warn(
+                                "Abandoned handler thread budget is exhausted; run {} attempt {} remains alive after timeout",
+                                claim.runId(),
+                                claim.attemptNo());
+                    }
+                }
+            }
             claimRegistry.unregister(claim.runId());
             if (active.isClaimLost()) {
                 log.debug("Discarding timeout for lost claim on run {}", claim.runId());

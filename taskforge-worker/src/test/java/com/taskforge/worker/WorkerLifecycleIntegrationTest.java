@@ -130,6 +130,7 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
                         Duration.ofSeconds(1),
                         20,
                         3600,
+                        10,
                         "test");
         WorkerIdentity identity =
                 new WorkerIdentity(UUID.randomUUID(), "runtime-host", 999, "test");
@@ -192,6 +193,7 @@ class WorkerLifecycleIntegrationTest extends PostgresTestSupport {
                         Duration.ofSeconds(1),
                         20,
                         3600,
+                        10,
                         "test");
         WorkerIdentity identity =
                 new WorkerIdentity(UUID.randomUUID(), "missing-host", 7, "test");

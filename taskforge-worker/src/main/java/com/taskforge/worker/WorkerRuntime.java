@@ -7,6 +7,7 @@ import com.taskforge.core.time.TimeSource;
 import com.taskforge.worker.config.WorkerIdentity;
 import com.taskforge.worker.config.WorkerProperties;
 import com.taskforge.worker.execution.ActiveClaim;
+import com.taskforge.worker.execution.AbandonedThreadBudget;
 import com.taskforge.worker.execution.ClaimRegistry;
 import com.taskforge.worker.execution.RunExecutionService;
 import com.taskforge.worker.heartbeat.HeartbeatService;
@@ -41,6 +42,7 @@ public class WorkerRuntime implements SmartLifecycle {
     private final RunExecutionService executionService;
     private final ClaimRegistry claimRegistry;
     private final TimeSource timeSource;
+    private final AbandonedThreadBudget abandonedThreadBudget;
     private final Object stateLock = new Object();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicInteger inFlight = new AtomicInteger(0);
@@ -61,6 +63,30 @@ public class WorkerRuntime implements SmartLifecycle {
             RunExecutionService executionService,
             ClaimRegistry claimRegistry,
             TimeSource timeSource) {
+        this(
+                properties,
+                identity,
+                workerRegistry,
+                heartbeatService,
+                leaseReaper,
+                runClaimer,
+                executionService,
+                claimRegistry,
+                timeSource,
+                new AbandonedThreadBudget(properties.maxAbandonedThreads()));
+    }
+
+    public WorkerRuntime(
+            WorkerProperties properties,
+            WorkerIdentity identity,
+            WorkerRegistry workerRegistry,
+            HeartbeatService heartbeatService,
+            LeaseReaper leaseReaper,
+            RunClaimer runClaimer,
+            RunExecutionService executionService,
+            ClaimRegistry claimRegistry,
+            TimeSource timeSource,
+            AbandonedThreadBudget abandonedThreadBudget) {
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.identity = Objects.requireNonNull(identity, "identity must not be null");
         this.workerRegistry = Objects.requireNonNull(workerRegistry, "workerRegistry must not be null");
@@ -73,6 +99,8 @@ public class WorkerRuntime implements SmartLifecycle {
         this.claimRegistry =
                 Objects.requireNonNull(claimRegistry, "claimRegistry must not be null");
         this.timeSource = Objects.requireNonNull(timeSource, "timeSource must not be null");
+        this.abandonedThreadBudget =
+                Objects.requireNonNull(abandonedThreadBudget, "abandonedThreadBudget must not be null");
     }
 
     @Override
@@ -175,7 +203,19 @@ public class WorkerRuntime implements SmartLifecycle {
     }
 
     public boolean isAcceptingClaims() {
-        return running.get();
+        return running.get() && !abandonedThreadBudget.exhausted();
+    }
+
+    public boolean isHealthy() {
+        return running.get() && !abandonedThreadBudget.exhausted();
+    }
+
+    public int abandonedThreadCount() {
+        return abandonedThreadBudget.abandonedCount();
+    }
+
+    public int maxAbandonedThreads() {
+        return abandonedThreadBudget.maximum();
     }
 
     int inFlightCount() {
@@ -217,7 +257,7 @@ public class WorkerRuntime implements SmartLifecycle {
 
     void pollOnce() {
         synchronized (stateLock) {
-            if (!running.get()) {
+            if (!running.get() || abandonedThreadBudget.exhausted()) {
                 return;
             }
             int available = properties.concurrency() - inFlight.get();
