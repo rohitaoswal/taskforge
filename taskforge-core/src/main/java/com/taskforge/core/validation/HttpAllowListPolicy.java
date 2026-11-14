@@ -165,6 +165,9 @@ public final class HttpAllowListPolicy {
     private String blockedIpv4(byte[] bytes, int offset) {
         int first = Byte.toUnsignedInt(bytes[offset]);
         int second = Byte.toUnsignedInt(bytes[offset + 1]);
+        if (first == 169 && second == 254) {
+            return "link-local or cloud-metadata address";
+        }
         if (!allowPrivateTargets) {
             if (first == 127) {
                 return "loopback address";

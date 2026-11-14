@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetAddress;
+import java.net.Inet6Address;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,20 @@ class HttpAllowListPolicyTest {
                 policy(Map.of("api.example.com", List.of(PUBLIC_V4, address("127.0.0.1"))));
 
         assertFalse(policy.isAllowed(URI.create("https://api.example.com/hook")));
+    }
+
+    @Test
+    void rejectsIpv4MappedIpv6LinkLocalAndMetadataAddresses() throws Exception {
+        byte[] mappedLoopback = mappedV4(127, 0, 0, 1);
+        byte[] mappedMetadata = mappedV4(169, 254, 169, 254);
+
+        HttpAllowListPolicy loopbackPolicy =
+                policy(Map.of("api.example.com", List.of(Inet6Address.getByAddress("mapped", mappedLoopback, -1))));
+        HttpAllowListPolicy metadataPolicy =
+                policy(Map.of("api.example.com", List.of(Inet6Address.getByAddress("mapped", mappedMetadata, -1))));
+
+        assertFalse(loopbackPolicy.isAllowed(URI.create("https://api.example.com/hook")));
+        assertFalse(metadataPolicy.isAllowed(URI.create("https://api.example.com/hook")));
     }
 
     @Test
@@ -123,5 +138,16 @@ class HttpAllowListPolicyTest {
         } catch (java.net.UnknownHostException exception) {
             throw new IllegalStateException(exception);
         }
+    }
+
+    private static byte[] mappedV4(int a, int b, int c, int d) {
+        byte[] bytes = new byte[16];
+        bytes[10] = (byte) 0xff;
+        bytes[11] = (byte) 0xff;
+        bytes[12] = (byte) a;
+        bytes[13] = (byte) b;
+        bytes[14] = (byte) c;
+        bytes[15] = (byte) d;
+        return bytes;
     }
 }
