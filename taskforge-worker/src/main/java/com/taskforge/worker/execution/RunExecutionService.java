@@ -180,9 +180,8 @@ public final class RunExecutionService {
             handlerThread.interrupt();
             synchronized (abandonLock) {
                 if (!handlerFinished.get()) {
-                    if (abandonedThreadBudget.tryReserve()) {
-                        abandoned.set(true);
-                    } else {
+                    abandoned.set(true);
+                    if (!abandonedThreadBudget.tryReserve()) {
                         log.warn(
                                 "Abandoned handler thread budget is exhausted; run {} attempt {} remains alive after timeout",
                                 claim.runId(),

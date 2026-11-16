@@ -16,15 +16,7 @@ public final class AbandonedThreadBudget {
     }
 
     public boolean tryReserve() {
-        while (true) {
-            int current = abandoned.get();
-            if (current >= maximum) {
-                return false;
-            }
-            if (abandoned.compareAndSet(current, current + 1)) {
-                return true;
-            }
-        }
+        return abandoned.incrementAndGet() <= maximum;
     }
 
     public void release() {

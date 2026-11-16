@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -194,6 +195,112 @@ class AbandonedThreadCapIntegrationTest extends PostgresTestSupport {
             assertTrue(runtime.isHealthy());
         } finally {
             release.countDown();
+            runtime.shutdown();
+        }
+    }
+
+    @Test
+    void threadsThatTimeOutAfterTheCapIsReachedAreStillCountedUntilTheyExit() throws Exception {
+        CountDownLatch entered = new CountDownLatch(2);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch releaseSecond = new CountDownLatch(1);
+        AtomicInteger invocation = new AtomicInteger();
+        JobHandler hanging =
+                new JobHandler() {
+                    @Override
+                    public boolean supports(JobType jobType) {
+                        return jobType == JobType.HTTP;
+                    }
+
+                    @Override
+                    public JobExecutionResult execute(JobExecutionContext context) throws Exception {
+                        int number = invocation.incrementAndGet();
+                        CountDownLatch release = number == 1 ? releaseFirst : releaseSecond;
+                        entered.countDown();
+                        while (release.getCount() > 0) {
+                            try {
+                                Thread.sleep(20);
+                            } catch (InterruptedException ignored) {
+                                // Deliberately ignore interruption to model an uninterruptible task.
+                            }
+                        }
+                        return JobExecutionResult.of("late");
+                    }
+                };
+        ClaimRegistry claimRegistry = new ClaimRegistry();
+        AbandonedThreadBudget budget = new AbandonedThreadBudget(1);
+        RunExecutionService executionService =
+                new RunExecutionService(
+                        new JobHandlerRegistry(List.of(hanging)),
+                        runCompletion,
+                        runLogRepository,
+                        secretRedactor,
+                        claimRegistry,
+                        new ClockTimeSource(clock),
+                        3600,
+                        budget);
+        WorkerProperties properties =
+                new WorkerProperties(
+                        true,
+                        Duration.ofMillis(50),
+                        2,
+                        Duration.ofMillis(100),
+                        2,
+                        Duration.ofSeconds(1),
+                        20,
+                        3600,
+                        1,
+                        "test");
+        WorkerIdentity identity = new WorkerIdentity(UUID.randomUUID(), "abandoned-host", 42, "test");
+        HeartbeatService heartbeatService =
+                new HeartbeatService(
+                        workerRegistry,
+                        runLeaseRenewer,
+                        claimRegistry,
+                        identity,
+                        properties,
+                        new ClockTimeSource(clock));
+        WorkerRuntime runtime =
+                new WorkerRuntime(
+                        properties,
+                        identity,
+                        workerRegistry,
+                        heartbeatService,
+                        new LeaseReaper(runReaper, workerRegistry, properties, new ClockTimeSource(clock)),
+                        runClaimer,
+                        executionService,
+                        claimRegistry,
+                        new ClockTimeSource(clock),
+                        budget);
+        Job job = createJob("abandoned-beyond-cap", 1);
+        jobRunRepository.saveAndFlush(
+                JobRun.pendingManual(UUID.randomUUID(), job.getId(), 1, NOW));
+        jobRunRepository.saveAndFlush(
+                JobRun.pendingManual(UUID.randomUUID(), job.getId(), 1, NOW));
+        try {
+            runtime.start();
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            Await.until(
+                    "both timed-out runs and abandoned threads tracked",
+                    Duration.ofSeconds(15),
+                    () -> budget.abandonedCount() == 2);
+
+            assertFalse(runtime.isAcceptingClaims());
+            assertFalse(runtime.isHealthy());
+
+            releaseFirst.countDown();
+            Await.until("first abandoned thread release", Duration.ofSeconds(5), () -> budget.abandonedCount() == 1);
+            assertFalse(
+                    runtime.isAcceptingClaims(),
+                    "worker must stay unhealthy while the second abandoned thread is still alive");
+
+            releaseSecond.countDown();
+            Await.until("second abandoned thread release", Duration.ofSeconds(5), () -> budget.abandonedCount() == 0);
+            assertTrue(runtime.isAcceptingClaims());
+            assertTrue(runtime.isHealthy());
+        } finally {
+            releaseFirst.countDown();
+            releaseSecond.countDown();
             runtime.shutdown();
         }
     }
