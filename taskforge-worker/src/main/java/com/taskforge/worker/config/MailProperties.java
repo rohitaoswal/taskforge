@@ -63,4 +63,20 @@ public record MailProperties(
                     "taskforge.mail.max-body-bytes must be between 1 and 1048576");
         }
     }
+
+    @Override
+    public String toString() {
+        return "MailProperties["
+                + "host=" + host
+                + ", port=" + port
+                + ", username=<redacted>"
+                + ", password=<redacted>"
+                + ", from=" + from
+                + ", connectionTimeoutMs=" + connectionTimeoutMs
+                + ", readTimeoutMs=" + readTimeoutMs
+                + ", writeTimeoutMs=" + writeTimeoutMs
+                + ", maxRecipients=" + maxRecipients
+                + ", maxBodyBytes=" + maxBodyBytes
+                + ']';
+    }
 }
