@@ -27,6 +27,8 @@ class HttpAllowListPolicyTest {
         assertFalse(policy.isAllowed(URI.create("https://evil-allowed.example.com/hook")));
         assertFalse(policy.isAllowed(URI.create("ftp://api.example.com/hook")));
         assertFalse(policy.isAllowed(URI.create("https://user@api.example.com/hook")));
+        assertFalse(policy.isAllowed(URI.create("https://api.example.com:99999/hook")));
+        assertFalse(policy.isAllowed(URI.create("https://api.example.com:0/hook")));
     }
 
     @Test

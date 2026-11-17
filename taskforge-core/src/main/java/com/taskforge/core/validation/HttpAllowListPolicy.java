@@ -88,6 +88,10 @@ public final class HttpAllowListPolicy {
         if (uri.getUserInfo() != null) {
             throw denied("HTTP target must not contain embedded credentials");
         }
+        int port = uri.getPort();
+        if (port != -1 && (port < 1 || port > 65535)) {
+            throw denied("HTTP target port must be between 1 and 65535");
+        }
 
         String host = normalizeHost(uri.getHost());
         if (!isHostAllowListed(host)) {

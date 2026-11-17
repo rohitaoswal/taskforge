@@ -65,6 +65,7 @@ class HttpSavePolicyIntegrationTest extends PostgresTestSupport {
         assertRejected("https://unlisted.example.org/hook", "not allow-listed");
         assertRejected("ftp://api.example.com/hook", "http or https");
         assertRejected("https://user@api.example.com/hook", "embedded credentials");
+        assertRejected("https://api.example.com:99999/hook", "port must be between 1 and 65535");
         assertRejected("http://169.254.169.254/latest/meta-data", "not allow-listed");
         assertRejected("http://example.com/latest/meta-data", "blocked address");
         assertRejected("https://api.example.com/hook", "blocked address");
