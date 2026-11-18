@@ -21,9 +21,17 @@ public final class WorkerDirectory {
                    w.started_at,
                    w.last_heartbeat_at,
                    w.stopped_at,
-                   COUNT(r.id) FILTER (WHERE r.state = 'RUNNING') AS current_run_count
-            FROM worker w
-            LEFT JOIN job_run r ON r.claimed_by = w.worker_id
+                   (SELECT COUNT(*)
+                    FROM job_run r
+                    WHERE r.claimed_by = w.worker_id
+                      AND r.state = 'RUNNING') AS current_run_count
+            FROM (
+                SELECT worker_id, hostname, pid, version, started_at,
+                       last_heartbeat_at, stopped_at
+                FROM worker
+                ORDER BY last_heartbeat_at DESC, worker_id ASC
+                LIMIT :limit OFFSET :offset
+            ) w
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -43,9 +51,7 @@ public final class WorkerDirectory {
                 jdbc.query(
                         FROM_AND_SELECT
                                 + """
-                                GROUP BY w.worker_id
                                 ORDER BY w.last_heartbeat_at DESC, w.worker_id ASC
-                                LIMIT :limit OFFSET :offset
                                 """,
                         new MapSqlParameterSource()
                                 .addValue("limit", pageable.getPageSize())

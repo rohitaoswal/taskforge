@@ -115,6 +115,28 @@ class WorkerEndpointIntegrationTest extends PostgresTestSupport {
                 .andExpect(jsonPath("$.content.length()").value(100));
     }
 
+    @Test
+    void pagesWorkersBeforeAggregatingRunningCounts() throws Exception {
+        String token = registerAndLogin();
+        UUID newest = insertWorker("newest-host", NOW, null);
+        UUID middle = insertWorker("middle-host", NOW.minusSeconds(1), null);
+        insertWorker("oldest-host", NOW.minusSeconds(2), null);
+        UUID jobId = insertJob();
+        insertRunningRun(jobId, newest);
+        insertRunningRun(jobId, middle);
+
+        mockMvc.perform(
+                        get("/api/workers")
+                                .param("page", "1")
+                                .param("size", "1")
+                                .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].hostname").value("middle-host"))
+                .andExpect(jsonPath("$.content[0].currentRunCount").value(1));
+    }
+
     private String registerAndLogin() throws Exception {
         mockMvc.perform(
                         post("/api/auth/register")
