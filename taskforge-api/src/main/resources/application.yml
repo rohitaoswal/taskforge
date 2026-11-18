@@ -21,8 +21,15 @@ spring:
 
 server:
   port: ${API_PORT:8080}
+  max-http-request-header-size: 64KB
 
 taskforge:
+  api:
+    request-limits:
+      max-body-bytes: ${TASKFORGE_API_MAX_BODY_BYTES:1048576}
+      max-header-bytes: ${TASKFORGE_API_MAX_HEADER_BYTES:16384}
+      max-header-count: ${TASKFORGE_API_MAX_HEADER_COUNT:100}
+      max-header-value-length: ${TASKFORGE_API_MAX_HEADER_VALUE_LENGTH:4096}
   http:
     allowed-hosts: ${TASKFORGE_HTTP_ALLOWED_HOSTS:}
     allow-private-targets: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:false}
