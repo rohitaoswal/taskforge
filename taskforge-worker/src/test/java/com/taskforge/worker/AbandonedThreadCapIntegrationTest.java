@@ -141,7 +141,8 @@ class AbandonedThreadCapIntegrationTest extends PostgresTestSupport {
                         20,
                         3600,
                         1,
-                        "test");
+                        "test",
+                        Duration.ofSeconds(30));
         WorkerIdentity identity = new WorkerIdentity(UUID.randomUUID(), "abandoned-host", 42, "test");
         HeartbeatService heartbeatService =
                 new HeartbeatService(
@@ -250,7 +251,8 @@ class AbandonedThreadCapIntegrationTest extends PostgresTestSupport {
                         20,
                         3600,
                         1,
-                        "test");
+                        "test",
+                        Duration.ofSeconds(30));
         WorkerIdentity identity = new WorkerIdentity(UUID.randomUUID(), "abandoned-host", 42, "test");
         HeartbeatService heartbeatService =
                 new HeartbeatService(

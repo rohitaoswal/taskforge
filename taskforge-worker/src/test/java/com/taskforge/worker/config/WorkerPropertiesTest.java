@@ -12,7 +12,8 @@ class WorkerPropertiesTest {
     @Test
     void appliesDefaults() {
         WorkerProperties properties =
-                new WorkerProperties(null, null, null, null, null, null, null, null, null, null);
+                new WorkerProperties(
+                        null, null, null, null, null, null, null, null, null, null, null);
 
         assertTrue(properties.enabled());
         assertEquals(Duration.ofSeconds(2), properties.pollInterval());
@@ -25,6 +26,7 @@ class WorkerPropertiesTest {
         assertEquals(3600, properties.maxBackoffSeconds());
         assertEquals(10, properties.maxAbandonedThreads());
         assertEquals("0.1.0-SNAPSHOT", properties.version());
+        assertEquals(Duration.ofSeconds(30), properties.heartbeatStaleAfter());
     }
 
     @Test
@@ -47,12 +49,42 @@ class WorkerPropertiesTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> properties(Duration.ofSeconds(1), 1, Duration.ofSeconds(30), 30));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new WorkerProperties(
+                                true,
+                                Duration.ofSeconds(1),
+                                1,
+                                Duration.ofSeconds(1),
+                                5,
+                                Duration.ofSeconds(1),
+                                20,
+                                3600,
+                                10,
+                                "test",
+                                Duration.ZERO));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new WorkerProperties(
+                                true,
+                                Duration.ofSeconds(1),
+                                1,
+                                Duration.ofSeconds(10),
+                                30,
+                                Duration.ofSeconds(1),
+                                20,
+                                3600,
+                                10,
+                                "test",
+                                Duration.ofSeconds(10)));
     }
 
     private static WorkerProperties properties(
             Duration poll, int concurrency, Duration heartbeat, int leaseSeconds) {
         return new WorkerProperties(
                 true, poll, concurrency, heartbeat, leaseSeconds, Duration.ofSeconds(1), 20, 3600, 10,
-                "test");
+                "test", Duration.ofSeconds(30));
     }
 }

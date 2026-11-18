@@ -23,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class WorkerService {
 
     public static final int MAX_PAGE_SIZE = 100;
-    private static final int DEFAULT_HEARTBEAT_SECONDS = 10;
 
     private final WorkerDirectory workerDirectory;
     private final Clock clock;
@@ -32,15 +31,17 @@ public class WorkerService {
     public WorkerService(
             WorkerDirectory workerDirectory,
             Clock clock,
-            @Value("${taskforge.workers.heartbeat-interval-seconds:10}") int heartbeatIntervalSeconds) {
+            @Value("${taskforge.worker.heartbeat-stale-after:30s}") Duration heartbeatStaleAfter) {
         this.workerDirectory =
                 Objects.requireNonNull(workerDirectory, "workerDirectory must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
-        if (heartbeatIntervalSeconds < 1) {
+        if (heartbeatStaleAfter == null
+                || heartbeatStaleAfter.isZero()
+                || heartbeatStaleAfter.isNegative()) {
             throw new IllegalArgumentException(
-                    "taskforge.workers.heartbeat-interval-seconds must be positive");
+                    "taskforge.worker.heartbeat-stale-after must be positive");
         }
-        this.staleAfter = Duration.ofSeconds(heartbeatIntervalSeconds * 3L);
+        this.staleAfter = heartbeatStaleAfter;
     }
 
     @Transactional(readOnly = true)

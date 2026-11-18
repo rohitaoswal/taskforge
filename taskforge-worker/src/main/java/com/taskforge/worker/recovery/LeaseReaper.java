@@ -28,8 +28,7 @@ public final class LeaseReaper {
 
     public Outcome recoverOnce() {
         Instant now = timeSource.now();
-        Instant staleBefore =
-                now.minus(properties.heartbeatInterval().multipliedBy(3));
+        Instant staleBefore = now.minus(properties.heartbeatStaleAfter());
         int staleWorkers = workerRegistry.markStaleWorkers(staleBefore, now);
         int recoveredRuns =
                 runReaper.recoverExpired(

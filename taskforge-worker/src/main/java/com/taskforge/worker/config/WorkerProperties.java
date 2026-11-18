@@ -14,7 +14,8 @@ public record WorkerProperties(
         Integer reaperBatchSize,
         Integer maxBackoffSeconds,
         Integer maxAbandonedThreads,
-        String version) {
+        String version,
+        Duration heartbeatStaleAfter) {
 
     public WorkerProperties {
         if (enabled == null) {
@@ -47,6 +48,9 @@ public record WorkerProperties(
         if (version == null || version.isBlank()) {
             version = "0.1.0-SNAPSHOT";
         }
+        if (heartbeatStaleAfter == null) {
+            heartbeatStaleAfter = Duration.ofSeconds(30);
+        }
         if (pollInterval.isZero() || pollInterval.isNegative()) {
             throw new IllegalArgumentException("taskforge.worker.poll-interval must be positive");
         }
@@ -65,6 +69,14 @@ public record WorkerProperties(
         if (Duration.ofSeconds(leaseSeconds).compareTo(heartbeatInterval) <= 0) {
             throw new IllegalArgumentException(
                     "taskforge.worker.lease-seconds must be greater than heartbeat-interval");
+        }
+        if (heartbeatStaleAfter.isZero() || heartbeatStaleAfter.isNegative()) {
+            throw new IllegalArgumentException(
+                    "taskforge.worker.heartbeat-stale-after must be positive");
+        }
+        if (heartbeatStaleAfter.compareTo(heartbeatInterval) <= 0) {
+            throw new IllegalArgumentException(
+                    "taskforge.worker.heartbeat-stale-after must be greater than heartbeat-interval");
         }
         if (reaperInterval.isZero() || reaperInterval.isNegative()) {
             throw new IllegalArgumentException("taskforge.worker.reaper-interval must be positive");

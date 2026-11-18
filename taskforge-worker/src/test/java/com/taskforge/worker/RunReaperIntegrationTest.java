@@ -20,12 +20,14 @@ import com.taskforge.core.persistence.RunClaimer;
 import com.taskforge.core.persistence.RunCompletion;
 import com.taskforge.core.persistence.RunReaper;
 import com.taskforge.core.persistence.WorkerRegistry;
+import com.taskforge.core.time.ClockTimeSource;
 import com.taskforge.core.repository.AppUserRepository;
 import com.taskforge.core.repository.JobRepository;
 import com.taskforge.core.repository.JobRunAttemptRepository;
 import com.taskforge.core.repository.JobRunRepository;
 import com.taskforge.core.repository.WorkerRepository;
 import com.taskforge.worker.recovery.LeaseReaper;
+import com.taskforge.worker.config.WorkerProperties;
 import com.taskforge.worker.support.MutableClock;
 import com.taskforge.worker.support.MutableClockConfig;
 import com.taskforge.worker.support.PostgresTestSupport;
@@ -292,6 +294,34 @@ class RunReaperIntegrationTest extends PostgresTestSupport {
         assertEquals(
                 AttemptStatus.LEASE_EXPIRED,
                 attemptRepository.findById(claim.attemptId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void leaseReaperUsesConfiguredSharedHeartbeatStaleness() {
+        UUID staleWorker = registerWorker("configured-stale", NOW.minusSeconds(6));
+        UUID liveWorker = registerWorker("configured-live", NOW.minusSeconds(4));
+        WorkerProperties properties =
+                new WorkerProperties(
+                        true,
+                        Duration.ofSeconds(2),
+                        1,
+                        Duration.ofSeconds(1),
+                        10,
+                        Duration.ofSeconds(1),
+                        20,
+                        3600,
+                        10,
+                        "test",
+                        Duration.ofSeconds(5));
+        LeaseReaper configuredReaper =
+                new LeaseReaper(
+                        runReaper, workerRegistry, properties, new ClockTimeSource(clock));
+
+        LeaseReaper.Outcome outcome = configuredReaper.recoverOnce();
+
+        assertEquals(1, outcome.staleWorkers());
+        assertEquals(NOW, workerRepository.findById(staleWorker).orElseThrow().getStoppedAt());
+        assertNull(workerRepository.findById(liveWorker).orElseThrow().getStoppedAt());
     }
 
     private UUID registerWorker(String hostname, Instant at) {

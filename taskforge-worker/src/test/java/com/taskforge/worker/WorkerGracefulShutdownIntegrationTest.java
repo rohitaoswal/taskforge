@@ -173,7 +173,8 @@ class WorkerGracefulShutdownIntegrationTest extends PostgresTestSupport {
                         20,
                         3600,
                         10,
-                        "test");
+                        "test",
+                        Duration.ofSeconds(30));
         WorkerIdentity identity =
                 new WorkerIdentity(UUID.randomUUID(), "graceful-host", 42, "test");
         HeartbeatService heartbeatService =

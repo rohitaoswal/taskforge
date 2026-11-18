@@ -42,6 +42,7 @@ taskforge:
     poll-interval: ${TASKFORGE_WORKER_POLL_INTERVAL:2s}
     concurrency: ${TASKFORGE_WORKER_CONCURRENCY:1}
     heartbeat-interval: ${TASKFORGE_WORKER_HEARTBEAT_INTERVAL:10s}
+    heartbeat-stale-after: ${TASKFORGE_WORKER_HEARTBEAT_STALE_AFTER:30s}
     lease-seconds: ${TASKFORGE_WORKER_LEASE_SECONDS:30}
     reaper-interval: ${TASKFORGE_WORKER_REAPER_INTERVAL:5s}
     reaper-batch-size: ${TASKFORGE_WORKER_REAPER_BATCH_SIZE:20}
