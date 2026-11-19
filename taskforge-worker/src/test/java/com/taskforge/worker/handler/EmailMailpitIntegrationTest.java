@@ -9,6 +9,7 @@ import com.taskforge.core.execution.JobExecutionResult;
 import com.taskforge.core.model.JobType;
 import com.taskforge.worker.config.MailProperties;
 import com.taskforge.worker.execution.BufferedJobLogger;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.containers.wait.strategy.WaitAllStrategy;
 import org.testcontainers.utility.DockerImageName;
 
 class EmailMailpitIntegrationTest {
@@ -33,12 +35,24 @@ class EmailMailpitIntegrationTest {
                     .withExposedPorts(1025, 8025)
                     .withEnv("MP_SMTP_AUTH_ACCEPT_ANY", "1")
                     .withEnv("MP_SMTP_AUTH_ALLOW_INSECURE", "1")
-                    .waitingFor(Wait.forHttp("/api/v1/info").forPort(8025));
+                    .withStartupTimeout(Duration.ofSeconds(60))
+                    .waitingFor(
+                            new WaitAllStrategy()
+                                    .withStrategy(Wait.forHttp("/api/v1/info").forPort(8025))
+                                    .withStrategy(Wait.forListeningPorts(1025)));
     private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final Duration RETRY_WINDOW = Duration.ofSeconds(10);
+    private static final Duration RETRY_DELAY = Duration.ofMillis(100);
 
     @BeforeAll
     static void startMailpit() {
         MAILPIT.start();
+        sendWithRetry(
+                HttpRequest.newBuilder(mailpitUri("/api/v1/info"))
+                        .timeout(Duration.ofSeconds(3))
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.discarding());
     }
 
     @AfterAll
@@ -53,7 +67,7 @@ class EmailMailpitIntegrationTest {
                         .DELETE()
                         .timeout(Duration.ofSeconds(3))
                         .build();
-        HTTP.send(request, HttpResponse.BodyHandlers.discarding());
+        sendWithRetry(request, HttpResponse.BodyHandlers.discarding());
     }
 
     @Test
@@ -169,7 +183,37 @@ class EmailMailpitIntegrationTest {
                         .timeout(Duration.ofSeconds(3))
                         .GET()
                         .build();
-        return HTTP.send(request, HttpResponse.BodyHandlers.ofString()).body();
+        return sendWithRetry(request, HttpResponse.BodyHandlers.ofString()).body();
+    }
+
+    private static <T> HttpResponse<T> sendWithRetry(
+            HttpRequest request, HttpResponse.BodyHandler<T> handler) {
+        long deadline = System.nanoTime() + RETRY_WINDOW.toNanos();
+        RuntimeException lastFailure = null;
+        while (System.nanoTime() < deadline) {
+            try {
+                HttpResponse<T> response = HTTP.send(request, handler);
+                if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                    return response;
+                }
+                lastFailure =
+                        new IllegalStateException(
+                                "Mailpit returned HTTP " + response.statusCode());
+            } catch (IOException exception) {
+                lastFailure = new IllegalStateException("Mailpit request failed", exception);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for Mailpit", exception);
+            }
+            try {
+                Thread.sleep(RETRY_DELAY.toMillis());
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for Mailpit", exception);
+            }
+        }
+        throw new IllegalStateException(
+                "Mailpit did not accept requests within " + RETRY_WINDOW, lastFailure);
     }
 
     private static URI mailpitUri(String path) {
