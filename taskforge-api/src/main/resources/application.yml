@@ -24,6 +24,18 @@ server:
   max-http-request-header-size: 64KB
 
 taskforge:
+  ai:
+    enabled: ${TASKFORGE_AI_ENABLED:false}
+    base-url: ${TASKFORGE_AI_BASE_URL:http://localhost:11434}
+    model: ${TASKFORGE_AI_MODEL:gemma2:2b}
+    timeout: ${TASKFORGE_AI_TIMEOUT:45s}
+    cooldown: ${TASKFORGE_AI_COOLDOWN:60s}
+    max-input-bytes: ${TASKFORGE_AI_MAX_INPUT_BYTES:16384}
+    max-output-chars: ${TASKFORGE_AI_MAX_OUTPUT_CHARS:4000}
+    max-log-lines: ${TASKFORGE_AI_MAX_LOG_LINES:100}
+    max-output-tokens: ${TASKFORGE_AI_MAX_OUTPUT_TOKENS:800}
+    max-concurrent-calls: ${TASKFORGE_AI_MAX_CONCURRENT_CALLS:2}
+    max-queued-calls: ${TASKFORGE_AI_MAX_QUEUED_CALLS:4}
   api:
     request-limits:
       max-body-bytes: ${TASKFORGE_API_MAX_BODY_BYTES:1048576}

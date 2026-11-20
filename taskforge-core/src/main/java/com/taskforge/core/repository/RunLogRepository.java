@@ -18,6 +18,8 @@ public interface RunLogRepository extends JpaRepository<RunLog, Long> {
 
     Page<RunLog> findByRunId(UUID runId, Pageable pageable);
 
+    List<RunLog> findByRunIdOrderByIdDesc(UUID runId, Pageable pageable);
+
     List<RunLog> findByAttemptIdOrderByIdAsc(Long attemptId);
 
     @Transactional
