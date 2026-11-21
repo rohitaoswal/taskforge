@@ -52,7 +52,7 @@ import org.springframework.test.web.servlet.MvcResult;
         properties = {
             "taskforge.ai.enabled=true",
             "taskforge.ai.model=stub-model",
-            "taskforge.ai.timeout=350ms",
+            "taskforge.ai.timeout=500ms",
             "taskforge.ai.cooldown=60s",
             "taskforge.ai.max-input-bytes=1024",
             "taskforge.ai.max-output-chars=200",
@@ -312,7 +312,11 @@ class DiagnosisIntegrationTest extends PostgresTestSupport {
         when(diagnosisModel.generate(anyString(), anyString()))
                 .thenAnswer(
                         invocation -> {
-                            release.await(10, TimeUnit.SECONDS);
+                            try {
+                                release.await(10, TimeUnit.SECONDS);
+                            } catch (InterruptedException exception) {
+                                Thread.currentThread().interrupt();
+                            }
                             return "late result";
                         });
         try {

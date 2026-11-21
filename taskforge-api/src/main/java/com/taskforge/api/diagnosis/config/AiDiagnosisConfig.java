@@ -62,7 +62,14 @@ public class AiDiagnosisConfig {
                         .ollamaApi(ollamaApi)
                         .options(options)
                         .observationRegistry(ObservationRegistry.NOOP)
-                        .modelManagementOptions(ModelManagementOptions.defaults())
+                        .modelManagementOptions(
+                                ModelManagementOptions.builder()
+                                        .pullModelStrategy(
+                                                org.springframework.ai.ollama.management
+                                                        .PullModelStrategy.NEVER)
+                                        .timeout(timeout)
+                                        .maxRetries(0)
+                                        .build())
                         .retryTemplate(noRetry)
                         .build();
         return new SpringAiDiagnosisModel(chatModel, properties.model());

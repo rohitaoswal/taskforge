@@ -29,7 +29,7 @@ public class DiagnosisPromptBuilder {
             Use exactly these short sections:
             Likely cause: <one concise sentence>
             Evidence from logs: <specific log or attempt details>
-            Suggested next step: <one concrete action>
+            Suggested next step: <one concrete action that names the failing target or log detail>
             """;
 
     private static final Pattern DELIMITER =

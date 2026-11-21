@@ -28,7 +28,7 @@ taskforge:
     enabled: ${TASKFORGE_AI_ENABLED:false}
     base-url: ${TASKFORGE_AI_BASE_URL:http://localhost:11434}
     model: ${TASKFORGE_AI_MODEL:gemma2:2b}
-    timeout: ${TASKFORGE_AI_TIMEOUT:45s}
+    timeout: ${TASKFORGE_AI_TIMEOUT:60s}
     cooldown: ${TASKFORGE_AI_COOLDOWN:60s}
     max-input-bytes: ${TASKFORGE_AI_MAX_INPUT_BYTES:16384}
     max-output-chars: ${TASKFORGE_AI_MAX_OUTPUT_CHARS:4000}

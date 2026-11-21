@@ -18,7 +18,7 @@ public record AiDiagnosisProperties(
         Integer maxConcurrentCalls,
         Integer maxQueuedCalls) {
 
-    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(45);
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
     private static final Duration DEFAULT_COOLDOWN = Duration.ofMinutes(1);
 
     public AiDiagnosisProperties {
