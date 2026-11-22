@@ -21,6 +21,8 @@ public abstract class PostgresTestSupport {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "3");
+        registry.add("spring.datasource.hikari.minimum-idle", () -> "0");
         registry.add("taskforge.security.jwt.secret", () -> TEST_JWT_SECRET);
         registry.add("taskforge.security.jwt.expiry-seconds", () -> "3600");
         registry.add(
