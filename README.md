@@ -19,7 +19,8 @@ multiple workers, retry failures, and keep a complete run history.
 - Authentication, job management and execution history.
 - PostgreSQL-backed, pull-based workers using `FOR UPDATE SKIP LOCKED`.
 - Multiple workers, retries, failure handling and monitoring.
-- A React + TypeScript frontend.
+- A plain React JavaScript (JSX), HTML and CSS frontend, chosen for a smaller,
+  easier-to-read codebase the author can fully explain.
 - Docker Compose for local orchestration and GitHub Actions for CI.
 
 Out of scope: sharding, routing strategies, Redis, message queues, extra
@@ -45,7 +46,7 @@ Workers pull due runs from the database; the API never pushes jobs to workers.
 | Build | Gradle Kotlin DSL with Gradle Wrapper 9.5.1 |
 | Database | PostgreSQL 17 (Docker Compose), Spring Data JPA / Hibernate, Flyway |
 | Auth (planned) | Spring Security with JWT |
-| Frontend (planned) | React with TypeScript |
+| Frontend (planned) | React with JavaScript (JSX), HTML and CSS |
 | Tests | JUnit 5, Mockito, Spring MVC test support; Testcontainers planned |
 | Delivery | Docker Compose and GitHub Actions |
 
@@ -258,7 +259,7 @@ Add `-v` only when you also intend to delete the local database volume.
 ## Architecture overview
 
 ```text
-frontend (React + TS, later) --HTTPS/JWT--> taskforge-api --+
+frontend (React + JSX, later) --HTTPS/JWT--> taskforge-api --+
                                                    |        |
                                                    v        v
                                             taskforge-core (shared contracts,
