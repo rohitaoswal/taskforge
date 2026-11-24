@@ -42,6 +42,8 @@ taskforge:
       max-header-bytes: ${TASKFORGE_API_MAX_HEADER_BYTES:16384}
       max-header-count: ${TASKFORGE_API_MAX_HEADER_COUNT:100}
       max-header-value-length: ${TASKFORGE_API_MAX_HEADER_VALUE_LENGTH:4096}
+  cors:
+    allowed-origins: ${TASKFORGE_CORS_ALLOWED_ORIGINS:http://localhost:5173}
   http:
     allowed-hosts: ${TASKFORGE_HTTP_ALLOWED_HOSTS:}
     allow-private-targets: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:false}
