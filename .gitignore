@@ -17,3 +17,13 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Frontend dependencies, build output and test artefacts
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+playwright-report/
+**/playwright-report/
+test-results/
+**/test-results/
