@@ -140,6 +140,7 @@ real credentials.
 | `TASKFORGE_DB_URL` | JDBC URL used by API and worker | `jdbc:postgresql://localhost:5432/taskforge` |
 | `TASKFORGE_DB_USERNAME` | Database username for API and worker | `taskforge` |
 | `TASKFORGE_DB_PASSWORD` | Database password for API and worker | empty |
+| `TASKFORGE_CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins allowed to call the API (never `*`) | `http://localhost:5173` |
 | `API_PORT` | API HTTP port | `8080` |
 | `WORKER_PORT` | Worker HTTP port | `8081` |
 

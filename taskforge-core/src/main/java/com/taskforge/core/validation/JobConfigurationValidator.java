@@ -72,6 +72,18 @@ public final class JobConfigurationValidator {
                 nextRunAt);
     }
 
+    public CronSchedule validateCronSchedule(String cronExpression, String timeZone, Instant now) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        String normalizedCron = trimToNull(cronExpression);
+        String normalizedZone = trimToNull(timeZone);
+        ZoneId zone = validateZone(normalizedZone, errors);
+        validateSchedule(ScheduleKind.CRON, normalizedCron, null, zone, now, false, errors);
+        if (!errors.isEmpty()) {
+            throw new JobValidationException(errors);
+        }
+        return new CronSchedule(normalizedCron, normalizedZone);
+    }
+
     private void validateParams(
             JobType jobType, Map<String, Object> params, Map<String, String> errors) {
         switch (jobType) {
@@ -259,5 +271,8 @@ public final class JobConfigurationValidator {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    public record CronSchedule(String cronExpression, String timeZone) {
     }
 }
