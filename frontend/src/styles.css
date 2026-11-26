@@ -190,6 +190,12 @@ textarea {
   margin-top: 1.5rem;
 }
 
+.section-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.7rem;
+}
+
 .heading-actions {
   display: flex;
   gap: 0.6rem;

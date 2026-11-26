@@ -165,22 +165,32 @@ export default function JobDetailPage({ token }) {
 
       <div className="section-heading">
         <h2>Run history</h2>
-        <div className="field inline-field">
-          <label htmlFor="run-state-filter">Run state</label>
-          <select
-            id="run-state-filter"
-            value={stateFilter}
-            onChange={(event) => {
-              setStateFilter(event.target.value);
-              setPage(0);
-            }}
+        <div className="section-controls">
+          <div className="field inline-field">
+            <label htmlFor="run-state-filter">Run state</label>
+            <select
+              id="run-state-filter"
+              value={stateFilter}
+              onChange={(event) => {
+                setStateFilter(event.target.value);
+                setPage(0);
+              }}
+            >
+              {RUN_STATES.map((state) => (
+                <option key={state || 'ALL'} value={state}>
+                  {state || 'All states'}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            className="secondary"
+            onClick={loadRuns}
+            disabled={runsLoading}
           >
-            {RUN_STATES.map((state) => (
-              <option key={state || 'ALL'} value={state}>
-                {state || 'All states'}
-              </option>
-            ))}
-          </select>
+            Refresh runs
+          </button>
         </div>
       </div>
 
