@@ -227,6 +227,30 @@ Test-only run:
 .\gradlew.bat test
 ```
 
+### Frontend
+
+The `frontend` folder is the plain React (JavaScript/JSX) UI. In a second
+terminal, with PostgreSQL, the API and at least one worker running:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Vite serves the UI at `http://localhost:5173`, which is the default allowed
+CORS origin. The API base URL comes from `VITE_API_BASE_URL` (default
+`http://localhost:8080`). Other commands:
+
+```powershell
+npm test          # Vitest component tests
+npm run build     # production bundle in frontend/dist
+npm run test:e2e  # Playwright browser suite (needs a running stack and E2E_* env vars)
+```
+
+`scripts/verify-session-f.ps1` starts an isolated stack and runs the Playwright
+journey end to end.
+
 ### Current verification status
 
 - **Clean build and tests (2026-12-19):**
