@@ -26,19 +26,28 @@ public final class HttpAllowListPolicy {
     private final Set<String> exactHosts;
     private final Set<String> suffixHosts;
     private final boolean allowPrivateTargets;
+    private final boolean allowAnyPublicHost;
     private final HostResolver hostResolver;
 
     public HttpAllowListPolicy(Collection<String> allowedHosts) {
-        this(allowedHosts, false, HostResolver.system());
+        this(allowedHosts, false, false, HostResolver.system());
     }
 
     public HttpAllowListPolicy(Collection<String> allowedHosts, boolean allowPrivateTargets) {
-        this(allowedHosts, allowPrivateTargets, HostResolver.system());
+        this(allowedHosts, allowPrivateTargets, false, HostResolver.system());
     }
 
     public HttpAllowListPolicy(
             Collection<String> allowedHosts,
             boolean allowPrivateTargets,
+            HostResolver hostResolver) {
+        this(allowedHosts, allowPrivateTargets, false, hostResolver);
+    }
+
+    public HttpAllowListPolicy(
+            Collection<String> allowedHosts,
+            boolean allowPrivateTargets,
+            boolean allowAnyPublicHost,
             HostResolver hostResolver) {
         Set<String> exact = new LinkedHashSet<>();
         Set<String> suffixes = new LinkedHashSet<>();
@@ -60,11 +69,16 @@ public final class HttpAllowListPolicy {
         this.exactHosts = Set.copyOf(exact);
         this.suffixHosts = Set.copyOf(suffixes);
         this.allowPrivateTargets = allowPrivateTargets;
+        this.allowAnyPublicHost = allowAnyPublicHost;
         this.hostResolver = Objects.requireNonNull(hostResolver, "hostResolver must not be null");
     }
 
     public boolean allowsPrivateTargets() {
         return allowPrivateTargets;
+    }
+
+    public boolean allowsAnyPublicHost() {
+        return allowAnyPublicHost;
     }
 
     public boolean isAllowed(URI uri) {
@@ -94,7 +108,7 @@ public final class HttpAllowListPolicy {
         }
 
         String host = normalizeHost(uri.getHost());
-        if (!isHostAllowListed(host)) {
+        if (!allowAnyPublicHost && !isHostAllowListed(host)) {
             throw denied("HTTP target host is not allow-listed: " + host);
         }
 

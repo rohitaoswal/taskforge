@@ -2,6 +2,7 @@ package com.taskforge.worker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,6 +45,7 @@ class HttpJobHandlerTest {
     private static final AtomicReference<String> lastIdempotencyKey = new AtomicReference<>();
     private static final AtomicReference<String> lastJobIdHeader = new AtomicReference<>();
     private static final AtomicReference<String> lastAttemptHeader = new AtomicReference<>();
+    private static final AtomicReference<String> lastAuthorization = new AtomicReference<>();
     private static final ConcurrentLinkedQueue<String> idempotencyKeys =
             new ConcurrentLinkedQueue<>();
 
@@ -60,6 +62,57 @@ class HttpJobHandlerTest {
                 "/redirect",
                 exchange -> {
                     exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + port + "/ok");
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                });
+        server.createContext(
+                "/redirect-blocked",
+                exchange -> {
+                    exchange.getResponseHeaders()
+                            .add("Location", "http://169.254.169.254/latest/meta-data");
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                });
+        server.createContext(
+                "/redirect-ftp",
+                exchange -> {
+                    exchange.getResponseHeaders().add("Location", "ftp://127.0.0.1/ok");
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                });
+        server.createContext(
+                "/redirect-to-second",
+                exchange -> {
+                    exchange.getResponseHeaders()
+                            .add("Location", "http://second.test:" + port + "/echo-auth");
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                });
+        server.createContext(
+                "/redirect-same-host",
+                exchange -> {
+                    exchange.getResponseHeaders()
+                            .add("Location", "http://first.test:" + port + "/echo-auth");
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                });
+        server.createContext(
+                "/echo-auth",
+                exchange -> {
+                    lastAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+                    respond(exchange, 200, "echoed");
+                });
+        server.createContext(
+                "/chain",
+                exchange -> {
+                    int next = queryInt(exchange, "n", 0);
+                    int max = queryInt(exchange, "max", 0);
+                    if (next >= max) {
+                        respond(exchange, 200, "chained");
+                        return;
+                    }
+                    exchange.getResponseHeaders()
+                            .add("Location", "/chain?n=" + (next + 1) + "&max=" + max);
                     exchange.sendResponseHeaders(302, -1);
                     exchange.close();
                 });
@@ -93,6 +146,7 @@ class HttpJobHandlerTest {
         lastIdempotencyKey.set(null);
         lastJobIdHeader.set(null);
         lastAttemptHeader.set(null);
+        lastAuthorization.set(null);
         idempotencyKeys.clear();
     }
 
@@ -214,14 +268,82 @@ class HttpJobHandlerTest {
     }
 
     @Test
-    void redirectResponseFailsAsNonRetryable() {
+    void followsSameHostRedirect() throws Exception {
+        JobExecutionResult result = handler.execute(context(url("/redirect"), Map.of()));
+
+        assertEquals("HTTP 200", result.summary());
+        assertEquals("hello", result.output());
+        assertEquals(1, okHits.get());
+    }
+
+    @Test
+    void followsUpToThreeRedirectsAndRejectsTheFourth() throws Exception {
+        JobExecutionResult result = handler.execute(context(url("/chain?n=0&max=3"), Map.of()));
+        assertEquals("HTTP 200", result.summary());
+        assertEquals("chained", result.output());
+
         JobExecutionException exception =
                 assertThrows(
                         JobExecutionException.class,
-                        () -> handler.execute(context(url("/redirect"), Map.of())));
-
-        assertTrue(exception.getMessage().contains("redirect"));
+                        () -> handler.execute(context(url("/chain?n=0&max=4"), Map.of())));
         assertFalse(exception.isRetryable());
+        assertTrue(exception.getMessage().contains("redirect limit"), exception.getMessage());
+    }
+
+    @Test
+    void redirectToBlockedAddressFailsAsNonRetryableInBothModes() {
+        HttpAllowListPolicy allowListMode =
+                new HttpAllowListPolicy(
+                        List.of("127.0.0.1", "169.254.169.254"),
+                        true,
+                        false,
+                        host -> List.of(address("127.0.0.1")));
+        HttpAllowListPolicy anyPublicHostMode =
+                new HttpAllowListPolicy(List.of(), true, true, host -> List.of(address("127.0.0.1")));
+
+        for (HttpAllowListPolicy policy : List.of(allowListMode, anyPublicHostMode)) {
+            JobExecutionException exception =
+                    assertThrows(
+                            JobExecutionException.class,
+                            () ->
+                                    new HttpJobHandler(policy)
+                                            .execute(context(url("/redirect-blocked"), Map.of())));
+            assertFalse(exception.isRetryable());
+            assertTrue(exception.getMessage().contains("blocked address"), exception.getMessage());
+        }
+    }
+
+    @Test
+    void redirectToNonHttpSchemeFailsAsNonRetryable() {
+        JobExecutionException exception =
+                assertThrows(
+                        JobExecutionException.class,
+                        () -> handler.execute(context(url("/redirect-ftp"), Map.of())));
+
+        assertFalse(exception.isRetryable());
+        assertTrue(exception.getMessage().contains("http or https"), exception.getMessage());
+    }
+
+    @Test
+    void doesNotForwardAuthorizationAcrossHostsButKeepsItOnSameHost() throws Exception {
+        HttpAllowListPolicy policy =
+                new HttpAllowListPolicy(
+                        List.of(), true, true, host -> List.of(address("127.0.0.1")));
+        HttpJobHandler crossHostHandler = new HttpJobHandler(policy);
+        Map<String, Object> authorizationHeader =
+                Map.of("headers", Map.of("Authorization", "Bearer top-secret-token"));
+
+        crossHostHandler.execute(
+                context(
+                        "http://first.test:" + port + "/redirect-to-second",
+                        authorizationHeader));
+        assertNull(lastAuthorization.get());
+
+        crossHostHandler.execute(
+                context(
+                        "http://first.test:" + port + "/redirect-same-host",
+                        authorizationHeader));
+        assertEquals("Bearer top-secret-token", lastAuthorization.get());
     }
 
     @Test
@@ -265,6 +387,28 @@ class HttpJobHandlerTest {
 
     private static String url(String path) {
         return "http://127.0.0.1:" + port + path;
+    }
+
+    private static int queryInt(HttpExchange exchange, String name, int defaultValue) {
+        String query = exchange.getRequestURI().getQuery();
+        if (query == null) {
+            return defaultValue;
+        }
+        for (String pair : query.split("&")) {
+            String[] parts = pair.split("=", 2);
+            if (parts.length == 2 && parts[0].equals(name)) {
+                return Integer.parseInt(parts[1]);
+            }
+        }
+        return defaultValue;
+    }
+
+    private static InetAddress address(String value) {
+        try {
+            return InetAddress.getByName(value);
+        } catch (java.net.UnknownHostException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     private static JobExecutionContext context(String url, Map<String, Object> extraParams) {

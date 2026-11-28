@@ -122,6 +122,55 @@ class HttpAllowListPolicyTest {
                 () -> policy.validate(URI.create("https://api.example.com/hook")));
     }
 
+    @Test
+    void allowsAnArbitraryPublicHostOnlyWhenTheFlagIsEnabled() {
+        HostResolver resolver = host -> List.of(PUBLIC_V4);
+        HttpAllowListPolicy allowListMode =
+                new HttpAllowListPolicy(List.of("api.example.com"), false, false, resolver);
+        HttpAllowListPolicy anyPublicHostMode =
+                new HttpAllowListPolicy(List.of(), false, true, resolver);
+
+        assertFalse(allowListMode.allowsAnyPublicHost());
+        assertFalse(allowListMode.isAllowed(URI.create("https://arbitrary.example.net/hook")));
+
+        assertTrue(anyPublicHostMode.allowsAnyPublicHost());
+        assertTrue(anyPublicHostMode.isAllowed(URI.create("https://arbitrary.example.net/hook")));
+    }
+
+    @Test
+    void rejectsPrivateAndReservedAddressesInBothModes() throws Exception {
+        List<InetAddress> blocked =
+                List.of(
+                        address("127.0.0.1"),
+                        address("10.0.0.5"),
+                        address("172.16.0.5"),
+                        address("192.168.1.5"),
+                        address("169.254.169.254"),
+                        address("::1"),
+                        address("fc00::1"),
+                        address("fe80::1"),
+                        address("0.0.0.0"),
+                        address("224.0.0.1"),
+                        address("240.0.0.1"),
+                        Inet6Address.getByAddress("mapped-loopback", mappedV4(127, 0, 0, 1), -1),
+                        Inet6Address.getByAddress("mapped-metadata", mappedV4(169, 254, 169, 254), -1));
+        for (InetAddress resolved : blocked) {
+            HttpAllowListPolicy allowListMode =
+                    new HttpAllowListPolicy(
+                            List.of("api.example.com"), false, false, host -> List.of(resolved));
+            HttpAllowListPolicy anyPublicHostMode =
+                    new HttpAllowListPolicy(
+                            List.of(), false, true, host -> List.of(resolved));
+
+            assertFalse(
+                    allowListMode.isAllowed(URI.create("https://api.example.com/hook")),
+                    "allow-list mode accepted " + resolved.getHostAddress());
+            assertFalse(
+                    anyPublicHostMode.isAllowed(URI.create("https://api.example.com/hook")),
+                    "any-public-host mode accepted " + resolved.getHostAddress());
+        }
+    }
+
     private static void assertRejected(String url, InetAddress resolved) {
         HttpAllowListPolicy policy = policy(Map.of("api.example.com", List.of(resolved)));
         assertFalse(policy.isAllowed(URI.create(url)), resolved.getHostAddress());

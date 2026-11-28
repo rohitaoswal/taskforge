@@ -176,13 +176,13 @@ final class PinnedHttpClient {
             }
         }
         if (status >= 300 && status < 400) {
-            return new Response(status, new byte[0]);
+            return new Response(status, new byte[0], responseHeaders);
         }
         int bodyLimit = status >= 200 && status < 300 ? MAX_RESPONSE_BYTES : MAX_FAILURE_BODY_BYTES;
         byte[] body = "HEAD".equals(method) || status == 204 || status == 304
                 ? new byte[0]
                 : readBody(socket, input, responseHeaders, bodyLimit, deadline);
-        return new Response(status, body);
+        return new Response(status, body, responseHeaders);
     }
 
     private static void writeRequest(
@@ -520,6 +520,6 @@ final class PinnedHttpClient {
                 "HTTP request timed out after " + timeout.toSeconds() + "s", null, true);
     }
 
-    record Response(int statusCode, byte[] body) {
+    record Response(int statusCode, byte[] body, Map<String, String> headers) {
     }
 }

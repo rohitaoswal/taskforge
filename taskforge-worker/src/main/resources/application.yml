@@ -26,6 +26,7 @@ taskforge:
   http:
     allowed-hosts: ${TASKFORGE_HTTP_ALLOWED_HOSTS:}
     allow-private-targets: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:false}
+    allow-any-public-host: ${TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST:false}
   mail:
     host: ${TASKFORGE_SMTP_HOST:localhost}
     port: ${TASKFORGE_SMTP_PORT:1025}

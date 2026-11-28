@@ -99,7 +99,10 @@ public class WorkerConfig {
     public HttpAllowListPolicy httpAllowListPolicy(
             HttpAllowListProperties properties, HostResolver hostResolver) {
         return new HttpAllowListPolicy(
-                properties.allowedHosts(), properties.allowPrivateTargets(), hostResolver);
+                properties.allowedHosts(),
+                properties.allowPrivateTargets(),
+                properties.allowAnyPublicHost(),
+                hostResolver);
     }
 
     @Bean

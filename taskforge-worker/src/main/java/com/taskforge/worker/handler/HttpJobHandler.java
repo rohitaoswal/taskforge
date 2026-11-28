@@ -20,6 +20,7 @@ import java.util.Set;
 public final class HttpJobHandler implements JobHandler {
 
     private static final int MAX_REQUEST_BYTES = 1024 * 1024;
+    private static final int MAX_REDIRECTS = 3;
     private static final Set<String> ALLOWED_METHODS =
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
 
@@ -37,13 +38,8 @@ public final class HttpJobHandler implements JobHandler {
 
     @Override
     public JobExecutionResult execute(JobExecutionContext context) throws Exception {
-        URI uri = parseUri(context.params().get("url"));
-        ValidatedHttpTarget target;
-        try {
-            target = allowListPolicy.validate(uri);
-        } catch (HttpTargetDeniedException exception) {
-            throw JobExecutionException.nonRetryable(exception.getMessage(), exception);
-        }
+        URI currentUri = parseUri(context.params().get("url"));
+        ValidatedHttpTarget target = validateTarget(currentUri);
         String method = method(context.params());
         String body = body(context.params());
         byte[] requestBody = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
@@ -52,28 +48,122 @@ public final class HttpJobHandler implements JobHandler {
         }
         Map<String, String> headers = outboundHeaders(context);
         Duration timeout = Duration.ofSeconds(context.timeoutSeconds());
-        String safeTarget = safeTarget(uri);
+        long deadline = deadlineNanos(timeout);
+        int redirects = 0;
 
-        context.logger().info("Sending " + method + " " + safeTarget);
-        PinnedHttpClient.Response response =
-                PinnedHttpClient.send(target, method, headers, requestBody, timeout);
-        int status = response.statusCode();
-        if (status >= 300 && status < 400) {
-            context.logger().error("Received HTTP " + status + " redirect from " + safeTarget);
-            throw JobExecutionException.nonRetryable(
-                    "HTTP redirects are not allowed (status " + status + ")");
+        while (true) {
+            String safeTarget = safeTarget(currentUri);
+            context.logger().info("Sending " + method + " " + safeTarget);
+            PinnedHttpClient.Response response =
+                    PinnedHttpClient.send(
+                            target,
+                            method,
+                            headers,
+                            requestBody,
+                            remainingTimeout(timeout, deadline));
+            int status = response.statusCode();
+            if (status >= 300 && status < 400) {
+                String location = response.headers().get("location");
+                if (location == null || location.isBlank()) {
+                    context.logger()
+                            .error("Received HTTP " + status + " redirect without Location from " + safeTarget);
+                    throw JobExecutionException.nonRetryable(
+                            "HTTP redirect from " + safeTarget + " is missing a Location header");
+                }
+                if (redirects >= MAX_REDIRECTS) {
+                    context.logger()
+                            .error("Exceeded HTTP redirect limit from " + safeTarget);
+                    throw JobExecutionException.nonRetryable(
+                            "HTTP redirect limit of " + MAX_REDIRECTS + " exceeded");
+                }
+                URI nextUri;
+                try {
+                    nextUri = currentUri.resolve(location.trim());
+                } catch (IllegalArgumentException exception) {
+                    throw JobExecutionException.nonRetryable(
+                            "HTTP redirect Location is not a valid URL", exception);
+                }
+                target = validateTarget(nextUri);
+                redirects++;
+                if (!sameHost(currentUri, nextUri)) {
+                    headers = withoutAuthorization(headers);
+                }
+                context.logger()
+                        .info(
+                                "Following HTTP "
+                                        + status
+                                        + " redirect ("
+                                        + redirects
+                                        + "/"
+                                        + MAX_REDIRECTS
+                                        + ") to "
+                                        + safeTarget(nextUri));
+                currentUri = nextUri;
+                continue;
+            }
+            if (status < 200 || status >= 300) {
+                context.logger().error("Received HTTP " + status + " from " + safeTarget);
+                boolean retryable = status == 429 || status >= 500;
+                throw new JobExecutionException(
+                        "HTTP request failed with status " + status + " for " + safeTarget,
+                        null,
+                        retryable);
+            }
+            context.logger().info("Received HTTP " + status + " from " + safeTarget);
+            return new JobExecutionResult(
+                    "HTTP " + status, new String(response.body(), StandardCharsets.UTF_8));
         }
-        if (status < 200 || status >= 300) {
-            context.logger().error("Received HTTP " + status + " from " + safeTarget);
-            boolean retryable = status == 429 || status >= 500;
+    }
+
+    private ValidatedHttpTarget validateTarget(URI uri) throws JobExecutionException {
+        try {
+            return allowListPolicy.validate(uri);
+        } catch (HttpTargetDeniedException exception) {
+            throw JobExecutionException.nonRetryable(exception.getMessage(), exception);
+        }
+    }
+
+    private static Duration remainingTimeout(Duration timeout, long deadlineNanos)
+            throws JobExecutionException {
+        long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0) {
             throw new JobExecutionException(
-                    "HTTP request failed with status " + status + " for " + safeTarget,
-                    null,
-                    retryable);
+                    "HTTP request timed out after " + timeout.toSeconds() + "s", null, true);
         }
-        context.logger().info("Received HTTP " + status + " from " + safeTarget);
-        return new JobExecutionResult(
-                "HTTP " + status, new String(response.body(), StandardCharsets.UTF_8));
+        return Duration.ofNanos(remainingNanos);
+    }
+
+    private static long deadlineNanos(Duration timeout) {
+        long now = System.nanoTime();
+        long duration = timeout.toNanos();
+        long deadline = now + duration;
+        return deadline < now ? Long.MAX_VALUE : deadline;
+    }
+
+    private static Map<String, String> withoutAuthorization(Map<String, String> headers) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (!"authorization".equalsIgnoreCase(entry.getKey())
+                    && !"proxy-authorization".equalsIgnoreCase(entry.getKey())) {
+                result.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return result;
+    }
+
+    private static boolean sameHost(URI first, URI second) {
+        return normalizeHost(first.getHost()).equals(normalizeHost(second.getHost()));
+    }
+
+    private static String normalizeHost(String host) {
+        if (host == null) {
+            return "";
+        }
+        String normalized = host.toLowerCase(Locale.ROOT).replaceAll("\\.+$", "");
+        if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        return normalized;
     }
 
     private static Map<String, String> outboundHeaders(JobExecutionContext context)
