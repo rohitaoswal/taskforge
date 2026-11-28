@@ -179,6 +179,12 @@ public final class ReportDataReader {
         return csv.toString();
     }
 
+    static String encodeRow(List<String> fields) {
+        StringBuilder csv = new StringBuilder();
+        appendRow(csv, fields);
+        return csv.toString();
+    }
+
     private static void appendRow(StringBuilder csv, List<String> fields) {
         for (int index = 0; index < fields.size(); index++) {
             if (index > 0) {
@@ -189,17 +195,27 @@ public final class ReportDataReader {
         csv.append('\n');
     }
 
-    private static String escape(String value) {
+    static String escape(String value) {
         if (value == null || value.isEmpty()) {
             return "";
         }
-        if (value.indexOf(',') < 0
-                && value.indexOf('"') < 0
-                && value.indexOf('\n') < 0
-                && value.indexOf('\r') < 0) {
-            return value;
+        String neutralised = value;
+        char first = value.charAt(0);
+        if (first == '='
+                || first == '+'
+                || first == '-'
+                || first == '@'
+                || first == '\t'
+                || first == '\r') {
+            neutralised = "'" + value;
         }
-        return '"' + value.replace("\"", "\"\"") + '"';
+        if (neutralised.indexOf(',') < 0
+                && neutralised.indexOf('"') < 0
+                && neutralised.indexOf('\n') < 0
+                && neutralised.indexOf('\r') < 0) {
+            return neutralised;
+        }
+        return '"' + neutralised.replace("\"", "\"\"") + '"';
     }
 
     private static String text(ResultSet resultSet, String column) throws SQLException {
