@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, setUnauthorizedHandler } from './api.js';
+import { api, apiDownload, ApiError, setUnauthorizedHandler } from './api.js';
 
 function jsonResponse(body, status = 200) {
   return {
@@ -79,6 +79,75 @@ describe('api client error handling', () => {
       jsonResponse({ code: 'UNAUTHORIZED', message: 'Authentication is required' }, 401),
     );
     await expect(api.getJob('expired-token', 'job-1')).rejects.toBeInstanceOf(ApiError);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('apiDownload', () => {
+  beforeEach(() => {
+    global.fetch = vi.fn();
+    setUnauthorizedHandler(null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sends the bearer token in a header, not the URL, and returns blob and filename', async () => {
+    const blob = new Blob(['a,b\n1,2\n'], { type: 'text/csv' });
+    global.fetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      blob: async () => blob,
+      headers: {
+        get: (name) =>
+          name.toLowerCase() === 'content-disposition'
+            ? 'attachment; filename="Report-run-1.csv"'
+            : null,
+      },
+    });
+
+    const result = await api.downloadRunOutput('secret-token', 'run-1');
+
+    const [url, options] = global.fetch.mock.calls[0];
+    expect(url).toBe('http://localhost:8080/api/runs/run-1/output');
+    expect(url).not.toContain('secret-token');
+    expect(options.headers.Authorization).toBe('Bearer secret-token');
+    expect(result.filename).toBe('Report-run-1.csv');
+    expect(result.blob).toBe(blob);
+  });
+
+  it('turns a download error envelope into an ApiError and reports 401', async () => {
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    global.fetch.mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: async () =>
+        JSON.stringify({
+          code: 'RUN_OUTPUT_NOT_FOUND',
+          message: 'Run has no stored output',
+        }),
+      headers: { get: () => null },
+    });
+
+    await expect(api.downloadRunOutput('token', 'run-1')).rejects.toMatchObject({
+      status: 404,
+      code: 'RUN_OUTPUT_NOT_FOUND',
+      message: 'Run has no stored output',
+    });
+    expect(handler).not.toHaveBeenCalled();
+
+    global.fetch.mockResolvedValue({
+      ok: false,
+      status: 401,
+      text: async () =>
+        JSON.stringify({ code: 'UNAUTHORIZED', message: 'Authentication is required' }),
+      headers: { get: () => null },
+    });
+    await expect(api.downloadRunOutput('expired-token', 'run-1')).rejects.toBeInstanceOf(
+      ApiError,
+    );
     expect(handler).toHaveBeenCalledTimes(1);
   });
 });

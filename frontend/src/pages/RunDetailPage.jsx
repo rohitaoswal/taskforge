@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api } from '../api.js';
+import { api, triggerBlobDownload } from '../api.js';
 import DiagnosisPanel from '../components/DiagnosisPanel.jsx';
 import ErrorBox from '../components/ErrorBox.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -16,6 +16,8 @@ export default function RunDetailPage({ token }) {
   const [logsPage, setLogsPage] = useState(0);
   const [logsLoading, setLogsLoading] = useState(true);
   const [logsError, setLogsError] = useState(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -58,6 +60,19 @@ export default function RunDetailPage({ token }) {
   useEffect(() => {
     loadLogs();
   }, [loadLogs]);
+
+  async function handleDownload() {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const { blob, filename } = await api.downloadRunOutput(token, id);
+      triggerBlobDownload(blob, filename);
+    } catch (error) {
+      setDownloadError(error);
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   if (runLoading) {
     return <p className="loading">Loading run…</p>;
@@ -121,6 +136,20 @@ export default function RunDetailPage({ token }) {
           <h2>Result summary</h2>
           <p>{run.resultSummary}</p>
         </div>
+      )}
+      {run.resultOutputAvailable && (
+        <section className="result-output">
+          <div className="result-output-header">
+            <h2>Result output preview</h2>
+            <button type="button" onClick={handleDownload} disabled={downloading}>
+              {downloading ? 'Downloading…' : 'Download CSV'}
+            </button>
+          </div>
+          {run.resultOutputPreview && (
+            <pre className="output-preview">{run.resultOutputPreview}</pre>
+          )}
+          <ErrorBox error={downloadError} />
+        </section>
       )}
 
       {run.state === 'DEAD' && (

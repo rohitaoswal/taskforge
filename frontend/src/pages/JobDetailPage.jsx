@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api } from '../api.js';
+import { api, triggerBlobDownload } from '../api.js';
 import ErrorBox from '../components/ErrorBox.jsx';
 import Pagination from '../components/Pagination.jsx';
 import RunsTable from '../components/RunsTable.jsx';
@@ -23,6 +23,9 @@ export default function JobDetailPage({ token }) {
   const [actionError, setActionError] = useState(null);
   const [actionMessage, setActionMessage] = useState('');
   const [triggering, setTriggering] = useState(false);
+  const [latestReportRunId, setLatestReportRunId] = useState(null);
+  const [reportDownloading, setReportDownloading] = useState(false);
+  const [reportError, setReportError] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +76,47 @@ export default function JobDetailPage({ token }) {
     loadRuns();
   }, [loadRuns]);
 
+  useEffect(() => {
+    let active = true;
+    if (!job || job.jobType !== 'REPORT') {
+      setLatestReportRunId(null);
+      return () => {
+        active = false;
+      };
+    }
+    api
+      .listRuns(token, id, { page: 0, size: 1, state: 'SUCCEEDED' })
+      .then((result) => {
+        if (active) {
+          setLatestReportRunId(result.content?.[0]?.id ?? null);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLatestReportRunId(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [job, runsData, id, token]);
+
+  async function handleLatestReport() {
+    if (!latestReportRunId) {
+      return;
+    }
+    setReportDownloading(true);
+    setReportError(null);
+    try {
+      const { blob, filename } = await api.downloadRunOutput(token, latestReportRunId);
+      triggerBlobDownload(blob, filename);
+    } catch (error) {
+      setReportError(error);
+    } finally {
+      setReportDownloading(false);
+    }
+  }
+
   async function handleTrigger() {
     setTriggering(true);
     setActionError(null);
@@ -106,6 +150,18 @@ export default function JobDetailPage({ token }) {
         </div>
         {job && (
           <div className="heading-actions">
+            {job.jobType === 'REPORT' && latestReportRunId && (
+              <a
+                className="button-link secondary"
+                href={`/api/runs/${latestReportRunId}/output`}
+                onClick={(event) => {
+                  event.preventDefault();
+                  handleLatestReport();
+                }}
+              >
+                {reportDownloading ? 'Downloading…' : 'Latest report'}
+              </a>
+            )}
             <Link className="button-link secondary" to={`/jobs/${job.id}/edit`}>
               Edit job
             </Link>
@@ -121,7 +177,7 @@ export default function JobDetailPage({ token }) {
         )}
       </div>
 
-      <ErrorBox error={jobError || actionError} />
+      <ErrorBox error={jobError || actionError || reportError} />
       {actionMessage && (
         <div className="success-box" role="status">
           {actionMessage}

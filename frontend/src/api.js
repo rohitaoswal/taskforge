@@ -98,6 +98,70 @@ export async function apiRequest(
   return data;
 }
 
+function parseFilename(contentDisposition, fallback) {
+  if (!contentDisposition) {
+    return fallback;
+  }
+  const match = /filename="?([^";]+)"?/i.exec(contentDisposition);
+  return match ? match[1] : fallback;
+}
+
+export async function apiDownload(path, { token, fallbackFilename = 'output.csv' } = {}) {
+  const headers = {};
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response;
+  try {
+    response = await fetch(buildUrl(path), { method: 'GET', headers });
+  } catch {
+    throw new ApiError('Could not reach the API.', { code: 'NETWORK_ERROR' });
+  }
+
+  if (!response.ok) {
+    let errorData = {};
+    try {
+      const text = await response.text();
+      errorData = text ? JSON.parse(text) : {};
+    } catch {
+      errorData = {};
+    }
+    const error = new ApiError(
+      errorData.message || `The API returned an error (${response.status}).`,
+      {
+        status: response.status,
+        code: errorData.code || 'REQUEST_FAILED',
+        fieldErrors: errorData.fieldErrors || {},
+      },
+    );
+    if (response.status === 401 && token && unauthorizedHandler) {
+      unauthorizedHandler(error);
+    }
+    throw error;
+  }
+
+  const blob = await response.blob();
+  const filename = parseFilename(
+    response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('Content-Disposition')
+      : null,
+    fallbackFilename,
+  );
+  return { blob, filename };
+}
+
+export function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 export const api = {
   register: (email, password) =>
     apiRequest('/api/auth/register', { method: 'POST', body: { email, password } }),
@@ -125,6 +189,11 @@ export const api = {
   getRun: (token, runId) => apiRequest(`/api/runs/${runId}`, { token }),
   listLogs: (token, runId, page = 0, size = 50) =>
     apiRequest(`/api/runs/${runId}/logs`, { token, query: { page, size } }),
+  downloadRunOutput: (token, runId) =>
+    apiDownload(`/api/runs/${runId}/output`, {
+      token,
+      fallbackFilename: `run-${runId}.csv`,
+    }),
 
   previewSchedule: (token, cron, timeZone, count = 5) =>
     apiRequest('/api/schedules/preview', {

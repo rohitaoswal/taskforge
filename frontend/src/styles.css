@@ -449,12 +449,35 @@ textarea[aria-invalid="true"] {
 }
 
 .run-error,
-.result-summary {
+.result-summary,
+.result-output {
   margin-top: 1rem;
   padding: 0.9rem;
   border-radius: 0.55rem;
   background: #fff;
   border: 1px solid #d5dee8;
+}
+
+.result-output-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.output-preview {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem;
+  max-height: 20rem;
+  overflow: auto;
+  background: #f7f9fc;
+  border: 1px solid #d5dee8;
+  border-radius: 0.4rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  white-space: pre;
 }
 
 .run-error pre,
