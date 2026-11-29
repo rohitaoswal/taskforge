@@ -5,6 +5,7 @@ import com.taskforge.api.execution.dto.RunDetailResponse;
 import com.taskforge.api.execution.dto.RunLogResponse;
 import com.taskforge.api.job.dto.JobRunResponse;
 import com.taskforge.api.job.dto.PageResponse;
+import com.taskforge.core.model.Job;
 import com.taskforge.core.model.JobRun;
 import com.taskforge.core.model.RunLog;
 import com.taskforge.core.model.RunState;
@@ -14,6 +15,7 @@ import com.taskforge.core.repository.JobRunAttemptRepository;
 import com.taskforge.core.repository.JobRunRepository;
 import com.taskforge.core.repository.RunLogRepository;
 import com.taskforge.core.validation.SecretRedactor;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class RunHistoryService {
 
     public static final int MAX_PAGE_SIZE = 100;
+    public static final int MAX_OUTPUT_DOWNLOAD_BYTES = 1024 * 1024;
 
     private final JobRepository jobRepository;
     private final JobRunRepository jobRunRepository;
@@ -90,6 +93,52 @@ public class RunHistoryService {
     }
 
     @Transactional(readOnly = true)
+    public RunOutputDownload getRunOutput(UUID runId) {
+        JobRun run =
+                jobRunRepository
+                        .findById(runId)
+                        .orElseThrow(
+                                () ->
+                                        new ApiException(
+                                                HttpStatus.NOT_FOUND,
+                                                "RUN_NOT_FOUND",
+                                                "Run not found"));
+        String raw = run.getResultOutput();
+        if (raw == null || raw.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.NOT_FOUND,
+                    "RUN_OUTPUT_NOT_FOUND",
+                    "Run has no stored output");
+        }
+        byte[] content = secretRedactor.redactText(raw).getBytes(StandardCharsets.UTF_8);
+        if (content.length > MAX_OUTPUT_DOWNLOAD_BYTES) {
+            throw new ApiException(
+                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    "OUTPUT_TOO_LARGE",
+                    "Run output exceeds the download size limit");
+        }
+        String jobName =
+                jobRepository
+                        .findById(run.getJobId())
+                        .map(Job::getName)
+                        .orElse("report");
+        return new RunOutputDownload(safeFilename(jobName, runId), content);
+    }
+
+    static String safeFilename(String jobName, UUID runId) {
+        String base = jobName == null ? "" : jobName.trim();
+        base = base.replaceAll("[^A-Za-z0-9._-]+", "-");
+        base = base.replaceAll("-{2,}", "-").replaceAll("^[-.]+|[-.]+$", "");
+        if (base.length() > 80) {
+            base = base.substring(0, 80).replaceAll("[-.]+$", "");
+        }
+        if (base.isEmpty()) {
+            base = "report";
+        }
+        return base + "-" + runId + ".csv";
+    }
+
+    @Transactional(readOnly = true)
     public PageResponse<RunLogResponse> listLogs(UUID runId, int page, int requestedSize) {
         int size = validatePaging(page, requestedSize);
         if (!jobRunRepository.existsById(runId)) {
@@ -121,5 +170,8 @@ public class RunHistoryService {
 
     private static ApiException jobNotFound() {
         return new ApiException(HttpStatus.NOT_FOUND, "JOB_NOT_FOUND", "Job not found");
+    }
+
+    public record RunOutputDownload(String filename, byte[] content) {
     }
 }

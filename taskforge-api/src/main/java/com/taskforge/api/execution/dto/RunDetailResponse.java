@@ -23,12 +23,18 @@ public record RunDetailResponse(
         Instant createdAt,
         Instant updatedAt,
         String resultSummary,
-        String resultOutput,
+        String resultOutputPreview,
+        boolean resultOutputAvailable,
         String errorMessage,
         List<RunAttemptResponse> attempts) {
 
+    public static final int MAX_OUTPUT_PREVIEW_LINES = 50;
+    public static final int MAX_OUTPUT_PREVIEW_CHARS = 8192;
+
     public static RunDetailResponse from(
             JobRun run, List<JobRunAttempt> attempts, SecretRedactor redactor) {
+        String redactedOutput = redactor.redactText(run.getResultOutput());
+        boolean outputAvailable = redactedOutput != null && !redactedOutput.isEmpty();
         return new RunDetailResponse(
                 run.getId(),
                 run.getJobId(),
@@ -43,10 +49,30 @@ public record RunDetailResponse(
                 run.getCreatedAt(),
                 run.getUpdatedAt(),
                 redactor.redactText(run.getResultSummary()),
-                redactor.redactText(run.getResultOutput()),
+                outputAvailable ? preview(redactedOutput) : null,
+                outputAvailable,
                 redactor.redactText(run.getErrorMessage()),
                 attempts.stream()
                         .map(attempt -> RunAttemptResponse.from(attempt, redactor))
                         .toList());
+    }
+
+    private static String preview(String output) {
+        int cut = output.length();
+        int lineBreaks = 0;
+        for (int index = 0; index < output.length(); index++) {
+            if (output.charAt(index) == '\n') {
+                lineBreaks++;
+                if (lineBreaks == MAX_OUTPUT_PREVIEW_LINES) {
+                    cut = index + 1;
+                    break;
+                }
+            }
+        }
+        String limited = output.substring(0, Math.min(cut, output.length()));
+        if (limited.length() > MAX_OUTPUT_PREVIEW_CHARS) {
+            limited = limited.substring(0, MAX_OUTPUT_PREVIEW_CHARS);
+        }
+        return limited;
     }
 }

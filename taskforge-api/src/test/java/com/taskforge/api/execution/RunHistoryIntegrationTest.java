@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -288,6 +290,159 @@ class RunHistoryIntegrationTest extends PostgresTestSupport {
     }
 
     @Test
+    void runDetailExposesSummaryAndBoundedOutputPreview() throws Exception {
+        AuthSession session = registerAndLogin("preview@example.com");
+        String jobId = createManualHttpJob(session.token(), "Preview Job");
+        UUID job = UUID.fromString(jobId);
+        UUID runId = UUID.randomUUID();
+        StringBuilder output = new StringBuilder();
+        for (int line = 1; line <= 60; line++) {
+            output.append("line ").append(line).append('\n');
+        }
+        insertDetailedRun(
+                job,
+                runId,
+                "SUCCEEDED",
+                1,
+                3,
+                NOW.plusSeconds(100),
+                NOW.plusSeconds(110),
+                "REPORT jobs-summary generated",
+                output.toString(),
+                null,
+                null);
+
+        MvcResult detail =
+                mockMvc.perform(
+                                get("/api/runs/{id}", runId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.resultSummary").value("REPORT jobs-summary generated"))
+                        .andExpect(jsonPath("$.resultOutputAvailable").value(true))
+                        .andReturn();
+        String preview =
+                JsonPath.read(
+                        detail.getResponse().getContentAsString(), "$.resultOutputPreview");
+        assertTrue(preview.startsWith("line 1\nline 2\n"));
+        assertTrue(preview.endsWith("line 50\n"), preview);
+        assertFalse(preview.contains("line 51"));
+
+        UUID longRunId = UUID.randomUUID();
+        insertDetailedRun(
+                job,
+                longRunId,
+                "SUCCEEDED",
+                1,
+                3,
+                NOW.plusSeconds(120),
+                NOW.plusSeconds(130),
+                "long output",
+                "a".repeat(20_000),
+                null,
+                null);
+        MvcResult longDetail =
+                mockMvc.perform(
+                                get("/api/runs/{id}", longRunId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        String longPreview =
+                JsonPath.read(
+                        longDetail.getResponse().getContentAsString(), "$.resultOutputPreview");
+        assertEquals(8192, longPreview.length());
+
+        UUID noOutputRunId = insertRun(job, "SUCCEEDED", 1, NOW.plusSeconds(140));
+        MvcResult noOutput =
+                mockMvc.perform(
+                                get("/api/runs/{id}", noOutputRunId)
+                                        .header("Authorization", bearer(session.token())))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.resultOutputAvailable").value(false))
+                        .andReturn();
+        assertTrue(
+                JsonPath.read(noOutput.getResponse().getContentAsString(), "$.resultOutputPreview")
+                        == null);
+    }
+
+    @Test
+    void downloadsStoredOutputWithCsvHeadersAndSafeFilenameForAnyAuthenticatedUser()
+            throws Exception {
+        AuthSession owner = registerAndLogin("report-owner@example.com");
+        AuthSession other = registerAndLogin("report-reader@example.com");
+        String jobId = createManualHttpJob(owner.token(), "Daily/Report: Q1");
+        UUID job = UUID.fromString(jobId);
+        UUID runId = UUID.randomUUID();
+        String csv = "job_id,name\nabc,\"hello, world\"\n";
+        insertDetailedRun(
+                job,
+                runId,
+                "SUCCEEDED",
+                1,
+                3,
+                NOW.plusSeconds(200),
+                NOW.plusSeconds(210),
+                "REPORT jobs-summary generated",
+                csv,
+                null,
+                null);
+
+        for (AuthSession session : List.of(owner, other)) {
+            mockMvc.perform(
+                            get("/api/runs/{id}/output", runId)
+                                    .header("Authorization", bearer(session.token())))
+                    .andExpect(status().isOk())
+                    .andExpect(content().contentType(MediaType.valueOf("text/csv")))
+                    .andExpect(content().string(csv))
+                    .andExpect(
+                            header().string(
+                                    "Content-Disposition",
+                                    "attachment; filename=\"Daily-Report-Q1-"
+                                            + runId
+                                            + ".csv\""))
+                    .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+        }
+    }
+
+    @Test
+    void outputDownloadReturns404WithoutOutputAndAllowsTheOneMebibyteBoundary() throws Exception {
+        AuthSession session = registerAndLogin("output-errors@example.com");
+        UUID job = UUID.fromString(createManualHttpJob(session.token(), "Output Errors Job"));
+        UUID noOutputRunId = insertRun(job, "SUCCEEDED", 1, NOW.plusSeconds(300));
+
+        mockMvc.perform(
+                        get("/api/runs/{id}/output", noOutputRunId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RUN_OUTPUT_NOT_FOUND"));
+
+        mockMvc.perform(
+                        get("/api/runs/{id}/output", UUID.randomUUID())
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RUN_NOT_FOUND"));
+
+        UUID boundaryRunId = UUID.randomUUID();
+        String boundary = "x".repeat(1024 * 1024);
+        insertDetailedRun(
+                job,
+                boundaryRunId,
+                "SUCCEEDED",
+                1,
+                3,
+                NOW.plusSeconds(310),
+                NOW.plusSeconds(320),
+                "boundary",
+                boundary,
+                null,
+                null);
+        mockMvc.perform(
+                        get("/api/runs/{id}/output", boundaryRunId)
+                                .header("Authorization", bearer(session.token())))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Length", Integer.toString(1024 * 1024)));
+    }
+
+    @Test
     void redactsSecretsFromRunDetailLogsAndParameters() throws Exception {
         AuthSession session = registerAndLogin("redact-history@example.com");
         String jobId = createManualHttpJob(session.token(), "Secret Job");
@@ -368,7 +523,8 @@ class RunHistoryIntegrationTest extends PostgresTestSupport {
         for (String path : List.of(
                 "/api/jobs/" + jobId + "/runs",
                 "/api/runs/" + runId,
-                "/api/runs/" + runId + "/logs")) {
+                "/api/runs/" + runId + "/logs",
+                "/api/runs/" + runId + "/output")) {
             mockMvc.perform(get(path))
                     .andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.status").value(401))
