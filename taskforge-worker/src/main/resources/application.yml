@@ -30,6 +30,7 @@ taskforge:
   mail:
     host: ${TASKFORGE_SMTP_HOST:localhost}
     port: ${TASKFORGE_SMTP_PORT:1025}
+    tls-mode: ${TASKFORGE_SMTP_TLS_MODE:NONE}
     username: ${TASKFORGE_SMTP_USERNAME:}
     password: ${TASKFORGE_SMTP_PASSWORD:}
     from: ${TASKFORGE_MAIL_FROM:taskforge@taskforge.local}

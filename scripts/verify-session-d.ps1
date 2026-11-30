@@ -156,9 +156,6 @@ try {
     $dbPassword = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     $jwtSecret = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     $userPassword = 'Verify!' + [Guid]::NewGuid().ToString('N')
-    $smtpUser = 'mailpit-user-' + [Guid]::NewGuid().ToString('N')
-    $smtpPassword = 'mailpit-password-' + [Guid]::NewGuid().ToString('N')
-
     Write-Step 'Starting isolated PostgreSQL and Mailpit'
     $env:POSTGRES_DB = 'taskforge'
     $env:POSTGRES_USER = 'taskforge'
@@ -170,7 +167,7 @@ try {
 
     $mailpitName = $projectName + '-mailpit'
     $null = & docker run -d --name $mailpitName -p "$($MailpitSmtpPort):1025" -p "$($MailpitHttpPort):8025" `
-        -e MP_SMTP_AUTH_ACCEPT_ANY=1 -e MP_SMTP_AUTH_ALLOW_INSECURE=1 axllent/mailpit:v1.28.0 2>$null
+        axllent/mailpit:v1.28.0 2>$null
     Assert-True ($LASTEXITCODE -eq 0) 'Mailpit container did not start'
 
     $deadline = (Get-Date).AddSeconds(90)
@@ -213,8 +210,9 @@ try {
     $env:TASKFORGE_WORKER_VERSION = 'verify-session-d'
     $env:TASKFORGE_SMTP_HOST = '127.0.0.1'
     $env:TASKFORGE_SMTP_PORT = "$MailpitSmtpPort"
-    $env:TASKFORGE_SMTP_USERNAME = $smtpUser
-    $env:TASKFORGE_SMTP_PASSWORD = $smtpPassword
+    $env:TASKFORGE_SMTP_TLS_MODE = 'NONE'
+    $env:TASKFORGE_SMTP_USERNAME = ''
+    $env:TASKFORGE_SMTP_PASSWORD = ''
     $env:TASKFORGE_MAIL_FROM = 'taskforge@example.com'
 
     Write-Step "Starting API on port $ApiPort (private targets denied for save-time checks)"
@@ -283,7 +281,7 @@ try {
     Assert-Equal 3 $failDetail.attempts.Count 'Always-failing job must have three attempts'
     Write-Host '[verify] idempotency attempts=3 DEAD'
 
-    Write-Step 'Checking EMAIL delivers exactly one Mailpit message with no credential leak'
+    Write-Step 'Checking EMAIL delivers exactly one Mailpit message in plain development mode'
     $emailMarker = 'verify-d-email-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $emailJob = Post-Json "$base/api/jobs" @{
         name = 'verify-d-email'; jobType = 'EMAIL'
@@ -305,18 +303,19 @@ try {
     $messageResponse = Invoke-WebRequest -Uri "http://127.0.0.1:$MailpitHttpPort/api/v1/messages" -UseBasicParsing -TimeoutSec 5
     $allMessages = $messageResponse.Content
     Assert-True ($allMessages.Contains($emailMarker)) 'Mailpit subject marker was not found'
-    Assert-NoSecret $allMessages $smtpPassword 'Mailpit message (SMTP password)'
+    Assert-NoSecret $allMessages $dbPassword 'Mailpit message (database password)'
+    Assert-NoSecret $allMessages $jwtSecret 'Mailpit message (JWT secret)'
     $parsedMessages = $allMessages | ConvertFrom-Json
     Assert-Equal 1 $parsedMessages.total 'Expected exactly one Mailpit message'
-    # Mailpit records the SMTP AUTH username in its own "Username" metadata field on each
+    # Mailpit may record an SMTP AUTH username in its own "Username" metadata field on each
     # message. Remove only that Mailpit field, then assert the actual mailbox content
-    # (subject, recipients, text) contains neither credential.
+    # (subject, recipients, text) contains none of TaskForge's configured secrets.
     foreach ($mailMessage in @($parsedMessages.messages)) {
         $mailMessage.PSObject.Properties.Remove('Username')
     }
     $mailboxContent = $parsedMessages | ConvertTo-Json -Depth 20 -Compress
-    Assert-NoSecret $mailboxContent $smtpUser 'Mailpit message content (SMTP username)'
-    Assert-NoSecret $mailboxContent $smtpPassword 'Mailpit message content (SMTP password)'
+    Assert-NoSecret $mailboxContent $dbPassword 'Mailpit message content (database password)'
+    Assert-NoSecret $mailboxContent $jwtSecret 'Mailpit message content (JWT secret)'
     $messageId = @($parsedMessages.messages)[0].ID
     Assert-True (-not [string]::IsNullOrWhiteSpace($messageId)) 'Mailpit message id was missing'
     $messageDetail = Get-Raw "http://127.0.0.1:$MailpitHttpPort/api/v1/message/$messageId" @{}
@@ -325,16 +324,16 @@ try {
     Assert-True ($detailObject.Text.Contains('Session D Mailpit verification body')) 'Mailpit message detail was missing the body'
     $detailObject.PSObject.Properties.Remove('Username')
     $detailContent = $detailObject | ConvertTo-Json -Depth 20 -Compress
-    Assert-NoSecret $detailContent $smtpUser 'Mailpit message detail content (SMTP username)'
-    Assert-NoSecret $detailContent $smtpPassword 'Mailpit message detail content (SMTP password)'
+    Assert-NoSecret $detailContent $dbPassword 'Mailpit message detail content (database password)'
+    Assert-NoSecret $detailContent $jwtSecret 'Mailpit message detail content (JWT secret)'
     $emailRunDetail = Get-Raw "$base/api/runs/$($emailRun.id)" $headers
-    Assert-NoSecret $emailRunDetail $smtpUser 'EMAIL run detail response (SMTP username)'
-    Assert-NoSecret $emailRunDetail $smtpPassword 'EMAIL run detail response (SMTP password)'
+    Assert-NoSecret $emailRunDetail $dbPassword 'EMAIL run detail response (database password)'
+    Assert-NoSecret $emailRunDetail $jwtSecret 'EMAIL run detail response (JWT secret)'
     $emailLogs = Get-Raw "$base/api/runs/$($emailRun.id)/logs?size=100" $headers
-    Assert-NoSecret $emailLogs $smtpUser 'EMAIL logs response (SMTP username)'
-    Assert-NoSecret $emailLogs $smtpPassword 'EMAIL logs response (SMTP password)'
-    $dbMailLeaks = Get-ScalarLong "SELECT COUNT(*) FROM run_log WHERE message LIKE '%$smtpPassword%' OR message LIKE '%$smtpUser%'"
-    Assert-Equal 0 $dbMailLeaks 'run_log leaked SMTP credentials'
+    Assert-NoSecret $emailLogs $dbPassword 'EMAIL logs response (database password)'
+    Assert-NoSecret $emailLogs $jwtSecret 'EMAIL logs response (JWT secret)'
+    $dbMailLeaks = Get-ScalarLong "SELECT COUNT(*) FROM run_log WHERE message LIKE '%$dbPassword%' OR message LIKE '%$jwtSecret%'"
+    Assert-Equal 0 $dbMailLeaks 'run_log leaked configured secrets'
     Write-Host '[verify] Mailpit messages=1'
 
     Write-Step 'Checking REPORT succeeds and produces identical output on re-execution'

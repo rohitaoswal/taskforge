@@ -29,3 +29,13 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("sendTestEmail") {
+    group = "verification"
+    description =
+        "Send one test email through the real EMAIL handler. Manual use only; not run by CI or the test suite."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.taskforge.worker.tools.SendTestEmail")
+    val recipient = providers.gradleProperty("emailTo").orElse("")
+    args(recipient.get())
+}

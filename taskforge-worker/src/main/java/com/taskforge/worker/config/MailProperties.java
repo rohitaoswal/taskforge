@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record MailProperties(
         String host,
         Integer port,
+        SmtpTlsMode tlsMode,
         String username,
         String password,
         String from,
@@ -22,6 +23,9 @@ public record MailProperties(
         }
         if (port == null) {
             port = 1025;
+        }
+        if (tlsMode == null) {
+            tlsMode = SmtpTlsMode.NONE;
         }
         if (username == null) {
             username = "";
@@ -47,6 +51,10 @@ public record MailProperties(
         if (maxBodyBytes == null) {
             maxBodyBytes = EmailLimits.MAX_BODY_BYTES;
         }
+        if (!username.isBlank() && tlsMode == SmtpTlsMode.NONE) {
+            throw new IllegalArgumentException(
+                    "SMTP credentials require TLS: set TASKFORGE_SMTP_TLS_MODE to STARTTLS or SSL");
+        }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException("taskforge.mail.port must be between 1 and 65535");
         }
@@ -69,6 +77,7 @@ public record MailProperties(
         return "MailProperties["
                 + "host=" + host
                 + ", port=" + port
+                + ", tlsMode=" + tlsMode
                 + ", username=<redacted>"
                 + ", password=<redacted>"
                 + ", from=" + from

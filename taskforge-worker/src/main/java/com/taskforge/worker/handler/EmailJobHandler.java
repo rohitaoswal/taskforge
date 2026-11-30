@@ -7,13 +7,21 @@ import com.taskforge.core.execution.JobHandler;
 import com.taskforge.core.model.JobType;
 import com.taskforge.core.validation.EmailLimits;
 import com.taskforge.worker.config.MailProperties;
+import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.Address;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import jakarta.mail.SendFailedException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Properties;
 import org.springframework.mail.MailAuthenticationException;
@@ -97,16 +105,8 @@ public final class EmailJobHandler implements JobHandler {
         context.logger().info("Sending EMAIL to " + recipients.size() + " recipient(s)");
         try {
             sender.send(message);
-        } catch (MailAuthenticationException exception) {
-            throw JobExecutionException.nonRetryable(
-                    "SMTP authentication failed; check EMAIL configuration");
-        } catch (MailPreparationException exception) {
-            throw JobExecutionException.nonRetryable("SMTP message preparation failed");
         } catch (MailException exception) {
-            throw new JobExecutionException(
-                    "SMTP delivery failed: " + exception.getClass().getSimpleName(),
-                    exception,
-                    true);
+            throw classifySendFailure(exception);
         }
         context.logger().info("EMAIL accepted by SMTP server");
         return new JobExecutionResult("Email accepted by SMTP server", null);
@@ -121,6 +121,11 @@ public final class EmailJobHandler implements JobHandler {
             sender.setUsername(properties.username());
             sender.setPassword(properties.password());
         }
+        sender.setJavaMailProperties(mailSettings(properties, timeoutSeconds));
+        return sender;
+    }
+
+    static Properties mailSettings(MailProperties properties, int timeoutSeconds) {
         long jobTimeoutMillis = Math.max(1L, timeoutSeconds * 1000L);
         Properties mailProperties = new Properties();
         mailProperties.setProperty(
@@ -134,8 +139,103 @@ public final class EmailJobHandler implements JobHandler {
                 Long.toString(Math.min(properties.writeTimeoutMs(), jobTimeoutMillis)));
         mailProperties.setProperty(
                 "mail.smtp.auth", Boolean.toString(!properties.username().isBlank()));
-        sender.setJavaMailProperties(mailProperties);
-        return sender;
+        switch (properties.tlsMode()) {
+            case NONE -> {
+                mailProperties.setProperty("mail.smtp.starttls.enable", "false");
+                mailProperties.setProperty("mail.smtp.ssl.enable", "false");
+            }
+            case STARTTLS -> {
+                mailProperties.setProperty("mail.smtp.starttls.enable", "true");
+                mailProperties.setProperty("mail.smtp.starttls.required", "true");
+                mailProperties.setProperty("mail.smtp.ssl.checkserveridentity", "true");
+            }
+            case SSL -> {
+                mailProperties.setProperty("mail.smtp.ssl.enable", "true");
+                mailProperties.setProperty("mail.smtp.ssl.checkserveridentity", "true");
+            }
+        }
+        return mailProperties;
+    }
+
+    static JobExecutionException classifySendFailure(Throwable exception) {
+        if (isAuthenticationFailure(exception)) {
+            return JobExecutionException.nonRetryable(
+                    "SMTP authentication failed, check the username and app password");
+        }
+        if (isInvalidRecipient(exception)) {
+            return JobExecutionException.nonRetryable("SMTP recipient address was rejected");
+        }
+        if (isPreparationFailure(exception)) {
+            return JobExecutionException.nonRetryable("SMTP message preparation failed");
+        }
+        if (containsCause(exception, SocketTimeoutException.class)) {
+            return new JobExecutionException(
+                    "SMTP delivery timed out; the attempt will be retried", null, true);
+        }
+        if (isConnectionFailure(exception)) {
+            return new JobExecutionException(
+                    "SMTP connection failed; the attempt will be retried", null, true);
+        }
+        return new JobExecutionException(
+                "SMTP delivery failed; the attempt will be retried", null, true);
+    }
+
+    private static boolean isAuthenticationFailure(Throwable exception) {
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (current instanceof MailAuthenticationException
+                    || current instanceof AuthenticationFailedException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isInvalidRecipient(Throwable exception) {
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (current instanceof SendFailedException sendFailed) {
+                Address[] invalid = sendFailed.getInvalidAddresses();
+                if (invalid != null && invalid.length > 0) {
+                    return true;
+                }
+                String message = sendFailed.getMessage();
+                if (message != null
+                        && message.toLowerCase(Locale.ROOT).contains("invalid address")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isPreparationFailure(Throwable exception) {
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (current instanceof MailPreparationException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isConnectionFailure(Throwable exception) {
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (current instanceof ConnectException
+                    || current instanceof UnknownHostException
+                    || current instanceof SocketException
+                    || current instanceof IOException
+                    || "MailConnectException".equals(current.getClass().getSimpleName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsCause(Throwable exception, Class<? extends Throwable> type) {
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (type.isInstance(current)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String stringParam(JobExecutionContext context, String name)

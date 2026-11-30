@@ -8,6 +8,7 @@ import com.taskforge.core.execution.JobExecutionContext;
 import com.taskforge.core.execution.JobExecutionResult;
 import com.taskforge.core.model.JobType;
 import com.taskforge.worker.config.MailProperties;
+import com.taskforge.worker.config.SmtpTlsMode;
 import com.taskforge.worker.execution.BufferedJobLogger;
 import java.io.IOException;
 import java.net.URI;
@@ -33,8 +34,6 @@ class EmailMailpitIntegrationTest {
     private static final GenericContainer<?> MAILPIT =
             new GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.28.0"))
                     .withExposedPorts(1025, 8025)
-                    .withEnv("MP_SMTP_AUTH_ACCEPT_ANY", "1")
-                    .withEnv("MP_SMTP_AUTH_ALLOW_INSECURE", "1")
                     .withStartupTimeout(Duration.ofSeconds(60))
                     .waitingFor(
                             new WaitAllStrategy()
@@ -71,10 +70,8 @@ class EmailMailpitIntegrationTest {
     }
 
     @Test
-    void emailAttemptSendsExactlyOneMessageAndNeverLogsSmtpCredentials() throws Exception {
-        String username = "smtp-user-secret";
-        String password = "smtp-password-secret";
-        EmailJobHandler handler = new EmailJobHandler(properties(username, password));
+    void plainModeAgainstMailpitSendsExactlyOneMessageAndNeverLogsBody() throws Exception {
+        EmailJobHandler handler = new EmailJobHandler(properties());
         UUID runId = UUID.randomUUID();
         BufferedJobLogger logger = new BufferedJobLogger(Clock.systemUTC());
         JobExecutionContext context =
@@ -97,14 +94,12 @@ class EmailMailpitIntegrationTest {
                 logger.snapshot().stream()
                         .map(entry -> entry.message())
                         .collect(Collectors.joining("\n"));
-        assertFalse(logs.contains(username));
-        assertFalse(logs.contains(password));
         assertFalse(logs.contains("Plain text body"));
     }
 
     @Test
     void retryAfterCrashCanSendDuplicateEmailBecauseSmtpIsAtLeastOnce() throws Exception {
-        EmailJobHandler handler = new EmailJobHandler(properties("", ""));
+        EmailJobHandler handler = new EmailJobHandler(properties());
         UUID runId = UUID.randomUUID();
         Map<String, Object> params =
                 Map.of(
@@ -119,12 +114,13 @@ class EmailMailpitIntegrationTest {
         assertEquals(2, messageCount());
     }
 
-    private static MailProperties properties(String username, String password) {
+    private static MailProperties properties() {
         return new MailProperties(
                 "127.0.0.1",
                 MAILPIT.getMappedPort(1025),
-                username,
-                password,
+                SmtpTlsMode.NONE,
+                "",
+                "",
                 "taskforge@example.com",
                 2000,
                 2000,
