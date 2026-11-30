@@ -256,8 +256,10 @@ try {
     Assert-True ($attemptsForDead -ge 3) 'Expected a DEAD run with three attempts'
     $leakedSecrets = Get-ScalarLong "SELECT COUNT(*) FROM run_log WHERE message LIKE '%$jobSecret%'"
     Assert-Equal 0 $leakedSecrets 'Job secret leaked into run_log'
+    $reportRuns = Get-ScalarLong "SELECT COUNT(*) FROM job_run r JOIN job j ON j.id = r.job_id WHERE j.job_type = 'REPORT' AND r.state = 'SUCCEEDED' AND r.result_output LIKE 'job_id,name,job_type%'"
+    Assert-True ($reportRuns -ge 1) 'Expected a succeeded REPORT run with stored CSV output'
 
-    Write-Step 'PASS: frontend journey, CORS, schedule, history, workers and logout verified'
+    Write-Step 'PASS: frontend journey, report download, CORS, schedule, history, workers and logout verified'
 } catch {
     Write-Host "[verify-f] FAIL: $($_.Exception.Message)"
     $script:exitCode = 1

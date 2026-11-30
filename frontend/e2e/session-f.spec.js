@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 const API_URL = process.env.E2E_API_URL;
@@ -37,6 +38,17 @@ async function createHttpJob(page, name, url, { maxAttempts, retryBackoff, timeo
   if (timeout !== undefined) {
     await page.getByLabel('Timeout (seconds)').fill(String(timeout));
   }
+  await page.getByRole('button', { name: 'Create job' }).click();
+  await expect(page).toHaveURL(/\/jobs\/[0-9a-f-]+$/);
+  return page.url().split('/').pop();
+}
+
+async function createReportJob(page, name, reportName = 'jobs-summary') {
+  await page.getByRole('link', { name: 'New job' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Create job' })).toBeVisible();
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('Job type').selectOption('REPORT');
+  await page.getByLabel('Report').selectOption(reportName);
   await page.getByRole('button', { name: 'Create job' }).click();
   await expect(page).toHaveURL(/\/jobs\/[0-9a-f-]+$/);
   return page.url().split('/').pop();
@@ -143,4 +155,46 @@ test('Session F browser journey', async ({ page, request }) => {
   await page.getByRole('button', { name: 'Log out' }).click();
   await expect(page.getByRole('heading', { name: 'Log in to TaskForge' })).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('taskforge_token'))).toBeNull();
+});
+
+test('Session F report download', async ({ page }) => {
+  const email = `e2e-report-${Date.now()}@example.com`;
+  const reportName = `E2E report ${Date.now()}`;
+
+  await page.goto('/register');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(USER_PASSWORD);
+  await page.getByLabel('Confirm password').fill(USER_PASSWORD);
+  await page.getByRole('button', { name: 'Register' }).click();
+  await expect(page.getByRole('heading', { name: 'Jobs', level: 1 })).toBeVisible();
+
+  const jobId = await createReportJob(page, reportName);
+  await expect(page.getByRole('heading', { name: reportName })).toBeVisible();
+  await page.getByRole('button', { name: 'Trigger now' }).click();
+  await waitForRunState(page, 'SUCCEEDED');
+
+  await page.getByRole('link', { name: 'View run' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Result output preview' })).toBeVisible();
+  await expect(page.locator('.output-preview')).toContainText('job_id,name,job_type');
+  const runId = page.url().split('/').pop();
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download CSV' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toContain(runId);
+  expect(download.suggestedFilename().endsWith('.csv')).toBe(true);
+  const content = fs.readFileSync(await download.path(), 'utf8');
+  expect(content.startsWith('job_id,name,job_type')).toBe(true);
+  expect(content).toContain(reportName);
+
+  await page.goto(`/jobs/${jobId}`);
+  const latestReport = page.getByRole('link', { name: 'Latest report' });
+  await expect(latestReport).toBeVisible();
+  const [latestDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    latestReport.click(),
+  ]);
+  const latestContent = fs.readFileSync(await latestDownload.path(), 'utf8');
+  expect(latestContent).toBe(content);
 });
