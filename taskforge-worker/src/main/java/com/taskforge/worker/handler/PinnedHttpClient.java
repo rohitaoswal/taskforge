@@ -24,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -80,7 +81,8 @@ final class PinnedHttpClient {
                 throw timeout(timeout);
             }
             Socket socket = new Socket();
-            ScheduledFuture<?> watchdog = scheduleClose(socket, deadline);
+            AtomicBoolean timedOut = new AtomicBoolean(false);
+            ScheduledFuture<?> watchdog = scheduleClose(socket, deadline, timedOut);
             try {
                 socket.connect(new InetSocketAddress(address, port), remainingMillis);
                 Socket connected = https ? startTls(socket, uri, port, deadline) : socket;
@@ -96,7 +98,7 @@ final class PinnedHttpClient {
             } catch (SocketTimeoutException exception) {
                 throw timeout(timeout);
             } catch (IOException exception) {
-                if (remainingMillis(deadline) <= 0) {
+                if (timedOut.get() || remainingMillis(deadline) <= 0) {
                     throw timeout(timeout);
                 }
                 lastFailure = exception;
@@ -486,9 +488,11 @@ final class PinnedHttpClient {
         return new SNIHostName(tlsHost(rawHost));
     }
 
-    private static ScheduledFuture<?> scheduleClose(Socket socket, long deadline) {
+    private static ScheduledFuture<?> scheduleClose(
+            Socket socket, long deadline, AtomicBoolean timedOut) {
         return DEADLINE_WATCHDOG.schedule(
                 () -> {
+                    timedOut.set(true);
                     try {
                         socket.close();
                     } catch (IOException ignored) {
@@ -511,7 +515,7 @@ final class PinnedHttpClient {
         if (remainingNanos <= 0) {
             return 0;
         }
-        long millis = Duration.ofNanos(remainingNanos).toMillis();
+        long millis = (remainingNanos + 999_999L) / 1_000_000L;
         return (int) Math.min(Integer.MAX_VALUE, Math.max(1, millis));
     }
 
