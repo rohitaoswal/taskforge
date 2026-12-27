@@ -1,0 +1,46 @@
+services:
+  demo-target:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "/app/demo_http_target.py"]
+    volumes:
+      - ./scripts/demo_http_target.py:/app/demo_http_target.py:ro
+    expose:
+      - "8080"
+    networks:
+      - taskforge
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+
+  api:
+    environment:
+      TASKFORGE_HTTP_ALLOWED_HOSTS: ${TASKFORGE_DEMO_HTTP_ALLOWED_HOSTS:-demo-target}
+      TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS: "true"
+      TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST: "false"
+      TASKFORGE_AI_ENABLED: "false"
+    depends_on:
+      demo-target:
+        condition: service_healthy
+
+  worker-a:
+    environment:
+      TASKFORGE_HTTP_ALLOWED_HOSTS: ${TASKFORGE_DEMO_HTTP_ALLOWED_HOSTS:-demo-target}
+      TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS: "true"
+      TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST: "false"
+    depends_on:
+      demo-target:
+        condition: service_healthy
+
+  worker-b:
+    environment:
+      TASKFORGE_HTTP_ALLOWED_HOSTS: ${TASKFORGE_DEMO_HTTP_ALLOWED_HOSTS:-demo-target}
+      TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS: "true"
+      TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST: "false"
+    depends_on:
+      demo-target:
+        condition: service_healthy

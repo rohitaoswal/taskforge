@@ -14,6 +14,18 @@ Thumbs.db
 # Local configuration and secrets
 .env
 *.env.local
+.env.*.local
+*.pem
+*.key
+.backup-location.tmp
+.tmp-*
+
+# Private working documents and release-input files
+/AGENTS.md
+/docs/
+/november-commit-map.csv
+/TaskForge-Backups/
+*.bundle
 
 # Logs
 *.log
@@ -27,3 +39,5 @@ playwright-report/
 **/playwright-report/
 test-results/
 **/test-results/
+coverage/
+**/coverage/

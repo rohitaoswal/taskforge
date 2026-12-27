@@ -1,0 +1,9 @@
+.env
+.env.*
+node_modules
+dist
+playwright-report
+test-results
+e2e
+src/**/*.test.js
+src/**/*.test.jsx

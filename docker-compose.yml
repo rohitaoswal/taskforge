@@ -1,3 +1,68 @@
+name: taskforge
+
+x-image-args: &image-args
+  VERSION: ${TASKFORGE_IMAGE_VERSION:-0.1.0-SNAPSHOT}
+  VCS_REF: ${TASKFORGE_VCS_REF:-unknown}
+  SOURCE_URL: ${TASKFORGE_SOURCE_URL:-https://github.com/rohitaoswal/taskforge}
+
+x-http-environment: &http-environment
+  TASKFORGE_HTTP_ALLOWED_HOSTS: ${TASKFORGE_HTTP_ALLOWED_HOSTS:-}
+  TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:-false}
+  TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST: ${TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST:-false}
+
+x-worker-environment: &worker-environment
+  <<: *http-environment
+  TASKFORGE_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-taskforge}
+  TASKFORGE_DB_USERNAME: ${POSTGRES_USER:-taskforge}
+  TASKFORGE_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  TASKFORGE_SMTP_HOST: ${TASKFORGE_SMTP_HOST:-mailpit}
+  TASKFORGE_SMTP_PORT: ${TASKFORGE_SMTP_PORT:-1025}
+  TASKFORGE_SMTP_TLS_MODE: ${TASKFORGE_SMTP_TLS_MODE:-NONE}
+  TASKFORGE_SMTP_USERNAME: ${TASKFORGE_SMTP_USERNAME:-}
+  TASKFORGE_SMTP_PASSWORD: ${TASKFORGE_SMTP_PASSWORD:-}
+  TASKFORGE_MAIL_FROM: ${TASKFORGE_MAIL_FROM:-taskforge@taskforge.local}
+  TASKFORGE_SMTP_CONNECTION_TIMEOUT_MS: ${TASKFORGE_SMTP_CONNECTION_TIMEOUT_MS:-5000}
+  TASKFORGE_SMTP_READ_TIMEOUT_MS: ${TASKFORGE_SMTP_READ_TIMEOUT_MS:-5000}
+  TASKFORGE_SMTP_WRITE_TIMEOUT_MS: ${TASKFORGE_SMTP_WRITE_TIMEOUT_MS:-5000}
+  TASKFORGE_MAIL_MAX_RECIPIENTS: ${TASKFORGE_MAIL_MAX_RECIPIENTS:-10}
+  TASKFORGE_MAIL_MAX_BODY_BYTES: ${TASKFORGE_MAIL_MAX_BODY_BYTES:-100000}
+  TASKFORGE_WORKER_ENABLED: ${TASKFORGE_WORKER_ENABLED:-true}
+  TASKFORGE_WORKER_POLL_INTERVAL: ${TASKFORGE_WORKER_POLL_INTERVAL:-2s}
+  TASKFORGE_WORKER_CONCURRENCY: ${TASKFORGE_WORKER_CONCURRENCY:-1}
+  TASKFORGE_WORKER_HEARTBEAT_INTERVAL: ${TASKFORGE_WORKER_HEARTBEAT_INTERVAL:-10s}
+  TASKFORGE_WORKER_HEARTBEAT_STALE_AFTER: ${TASKFORGE_WORKER_HEARTBEAT_STALE_AFTER:-30s}
+  TASKFORGE_WORKER_LEASE_SECONDS: ${TASKFORGE_WORKER_LEASE_SECONDS:-30}
+  TASKFORGE_WORKER_REAPER_INTERVAL: ${TASKFORGE_WORKER_REAPER_INTERVAL:-5s}
+  TASKFORGE_WORKER_REAPER_BATCH_SIZE: ${TASKFORGE_WORKER_REAPER_BATCH_SIZE:-20}
+  TASKFORGE_WORKER_MAX_BACKOFF_SECONDS: ${TASKFORGE_WORKER_MAX_BACKOFF_SECONDS:-3600}
+  TASKFORGE_WORKER_MAX_ABANDONED_THREADS: ${TASKFORGE_WORKER_MAX_ABANDONED_THREADS:-10}
+  TASKFORGE_WORKER_VERSION: ${TASKFORGE_WORKER_VERSION:-0.1.0-SNAPSHOT}
+
+x-worker-service: &worker-service
+  build:
+    context: .
+    dockerfile: taskforge-worker/Dockerfile
+    args: *image-args
+  image: taskforge-worker:${TASKFORGE_IMAGE_TAG:-local}
+  restart: unless-stopped
+  environment: *worker-environment
+  depends_on:
+    postgres:
+      condition: service_healthy
+    api:
+      condition: service_healthy
+    mailpit:
+      condition: service_healthy
+  networks:
+    - taskforge
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/health || exit 1"]
+    interval: 10s
+    timeout: 3s
+    start_period: 30s
+    retries: 5
+  stop_grace_period: 90s
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -6,15 +71,120 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-taskforge}
       POSTGRES_USER: ${POSTGRES_USER:-taskforge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - taskforge-postgres-data:/var/lib/postgresql/data
+    networks:
+      - taskforge
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: ${TASKFORGE_MAILPIT_MAX_MESSAGES:-500}
+    ports:
+      - "127.0.0.1:${TASKFORGE_MAILPIT_UI_PORT:-8025}:8025"
+      - "127.0.0.1:${TASKFORGE_MAILPIT_SMTP_PORT:-1025}:1025"
+    networks:
+      - taskforge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8025/api/v1/info || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
       retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: taskforge-api/Dockerfile
+      args: *image-args
+    image: taskforge-api:${TASKFORGE_IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      TASKFORGE_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-taskforge}
+      TASKFORGE_DB_USERNAME: ${POSTGRES_USER:-taskforge}
+      TASKFORGE_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      TASKFORGE_JWT_SECRET: ${TASKFORGE_JWT_SECRET:?Set TASKFORGE_JWT_SECRET in .env}
+      TASKFORGE_JWT_EXPIRY_SECONDS: ${TASKFORGE_JWT_EXPIRY_SECONDS:-1800}
+      TASKFORGE_CORS_ALLOWED_ORIGINS: ${TASKFORGE_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      TASKFORGE_HTTP_ALLOWED_HOSTS: ${TASKFORGE_HTTP_ALLOWED_HOSTS:-}
+      TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS: ${TASKFORGE_HTTP_ALLOW_PRIVATE_TARGETS:-false}
+      TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST: ${TASKFORGE_HTTP_ALLOW_ANY_PUBLIC_HOST:-false}
+      TASKFORGE_AI_ENABLED: ${TASKFORGE_AI_ENABLED:-false}
+      TASKFORGE_AI_BASE_URL: ${TASKFORGE_AI_BASE_URL:-http://host.docker.internal:11434}
+      TASKFORGE_AI_MODEL: ${TASKFORGE_AI_MODEL:-gemma2:2b}
+      TASKFORGE_AI_TIMEOUT: ${TASKFORGE_AI_TIMEOUT:-60s}
+      TASKFORGE_AI_COOLDOWN: ${TASKFORGE_AI_COOLDOWN:-60s}
+      TASKFORGE_AI_MAX_INPUT_BYTES: ${TASKFORGE_AI_MAX_INPUT_BYTES:-16384}
+      TASKFORGE_AI_MAX_OUTPUT_CHARS: ${TASKFORGE_AI_MAX_OUTPUT_CHARS:-4000}
+      TASKFORGE_AI_MAX_LOG_LINES: ${TASKFORGE_AI_MAX_LOG_LINES:-100}
+      TASKFORGE_AI_MAX_OUTPUT_TOKENS: ${TASKFORGE_AI_MAX_OUTPUT_TOKENS:-800}
+      TASKFORGE_AI_MAX_CONCURRENT_CALLS: ${TASKFORGE_AI_MAX_CONCURRENT_CALLS:-2}
+      TASKFORGE_AI_MAX_QUEUED_CALLS: ${TASKFORGE_AI_MAX_QUEUED_CALLS:-4}
+      TASKFORGE_API_MAX_BODY_BYTES: ${TASKFORGE_API_MAX_BODY_BYTES:-1048576}
+      TASKFORGE_API_MAX_HEADER_BYTES: ${TASKFORGE_API_MAX_HEADER_BYTES:-16384}
+      TASKFORGE_API_MAX_HEADER_COUNT: ${TASKFORGE_API_MAX_HEADER_COUNT:-100}
+      TASKFORGE_API_MAX_HEADER_VALUE_LENGTH: ${TASKFORGE_API_MAX_HEADER_VALUE_LENGTH:-4096}
+      TASKFORGE_SCHEDULER_TICK_INTERVAL_MS: ${TASKFORGE_SCHEDULER_TICK_INTERVAL_MS:-2000}
+      TASKFORGE_SCHEDULER_BATCH_SIZE: ${TASKFORGE_SCHEDULER_BATCH_SIZE:-100}
+      TASKFORGE_SCHEDULER_TICK_ENABLED: ${TASKFORGE_SCHEDULER_TICK_ENABLED:-true}
+      TASKFORGE_WORKER_HEARTBEAT_STALE_AFTER: ${TASKFORGE_WORKER_HEARTBEAT_STALE_AFTER:-30s}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${TASKFORGE_API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - taskforge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+    stop_grace_period: 30s
+
+  worker-a:
+    <<: *worker-service
+
+  worker-b:
+    <<: *worker-service
+
+  frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile
+      args: *image-args
+    image: taskforge-frontend:${TASKFORGE_IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      API_BASE_URL: ${TASKFORGE_API_BASE_URL:-http://localhost:8080}
+    ports:
+      - "127.0.0.1:${TASKFORGE_FRONTEND_PORT:-3000}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - taskforge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 5
+    stop_grace_period: 15s
+
+networks:
+  taskforge:
+    driver: bridge
 
 volumes:
   taskforge-postgres-data:

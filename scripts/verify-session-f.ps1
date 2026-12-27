@@ -21,6 +21,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $frontendDir = Join-Path $repoRoot 'frontend'
 $projectName = 'taskforge-verify-f-' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
 $tempDir = Join-Path $env:TEMP ('taskforge-verify-f-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$composeOverride = Join-Path $tempDir 'compose-override.yml'
 $script:apiProcesses = @()
 $script:workerProcesses = @()
 $script:previewProcesses = @()
@@ -57,7 +58,9 @@ function Assert-Equal($expected, $actual, [string]$message) {
 function Invoke-Compose([string[]]$composeArgs) {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { $output = & docker compose -p $projectName @composeArgs 2>&1; $exit = $LASTEXITCODE }
+    $composeFiles = @('-f', (Join-Path $repoRoot 'docker-compose.yml'))
+    if (Test-Path $composeOverride) { $composeFiles += @('-f', $composeOverride) }
+    try { $output = & docker compose -p $projectName @composeFiles @composeArgs 2>&1; $exit = $LASTEXITCODE }
     finally { $ErrorActionPreference = $previous }
     if ($exit -ne 0) { throw "docker compose failed: $($composeArgs -join ' ')" }
     return $output
@@ -165,6 +168,13 @@ try {
     $env:POSTGRES_USER = 'taskforge'
     $env:POSTGRES_PASSWORD = $dbPassword
     $env:POSTGRES_PORT = "$PostgresPort"
+    $overrideText = @"
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${PostgresPort}:5432"
+"@
+    [IO.File]::WriteAllText($composeOverride, $overrideText, (New-Object Text.UTF8Encoding($false)))
     $null = Invoke-Compose @('up', '-d', 'postgres')
     $script:containerId = ((Invoke-Compose @('ps', '-q', 'postgres')) -join "`n").Trim()
     Assert-True ($script:containerId -ne '') 'PostgreSQL container did not start'
@@ -280,7 +290,9 @@ try {
         if ($script:containerId) {
             $previous = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
-            try { $null = & docker compose -p $projectName down -v --remove-orphans 2>$null }
+            $composeFiles = @('-f', (Join-Path $repoRoot 'docker-compose.yml'))
+            if (Test-Path $composeOverride) { $composeFiles += @('-f', $composeOverride) }
+            try { $null = & docker compose -p $projectName @composeFiles down -v --remove-orphans 2>$null }
             finally { $ErrorActionPreference = $previous }
         }
     } catch { }

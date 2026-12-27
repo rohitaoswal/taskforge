@@ -1,5 +1,16 @@
-const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
-const API_BASE_URL = configuredBaseUrl.replace(/\/+$/, '');
+export function resolveApiBaseUrl(runtimeConfig, buildTimeUrl) {
+  const runtimeUrl =
+    runtimeConfig && typeof runtimeConfig.API_BASE_URL === 'string'
+      ? runtimeConfig.API_BASE_URL.trim()
+      : '';
+  const configuredBaseUrl = runtimeUrl || buildTimeUrl || 'http://localhost:8080';
+  return configuredBaseUrl.replace(/\/+$/, '');
+}
+
+const API_BASE_URL = resolveApiBaseUrl(
+  globalThis.__TASKFORGE_CONFIG__,
+  import.meta.env.VITE_API_BASE_URL,
+);
 
 let unauthorizedHandler = null;
 

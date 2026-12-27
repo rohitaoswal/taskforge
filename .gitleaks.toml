@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic credentials in backend integration test fixtures"
+paths = ['''taskforge-api/src/test/.*''']
+rules = ["generic-api-key"]

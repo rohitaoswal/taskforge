@@ -95,7 +95,7 @@ test('Session F browser journey', async ({ page, request }) => {
   await page.getByRole('button', { name: 'Trigger now' }).click();
   await waitForRunState(page, 'DEAD');
   await page.getByRole('link', { name: 'View run' }).first().click();
-  await expect(page.locator('table .status-badge').filter({ hasText: /^DEAD$/ })).toBeVisible();
+  await expect(page.locator('.page-heading .status-badge')).toHaveText('DEAD');
   const attemptRows = page
     .locator('section.panel')
     .filter({ has: page.getByRole('heading', { name: 'Attempts' }) })

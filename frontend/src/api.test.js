@@ -1,5 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, apiDownload, ApiError, setUnauthorizedHandler } from './api.js';
+import {
+  api,
+  apiDownload,
+  ApiError,
+  resolveApiBaseUrl,
+  setUnauthorizedHandler,
+} from './api.js';
+
+describe('runtime API configuration', () => {
+  it('prefers the runtime API_BASE_URL over the build-time value', () => {
+    expect(
+      resolveApiBaseUrl(
+        { API_BASE_URL: ' https://runtime.example.test/api/ ' },
+        'https://build.example.test',
+      ),
+    ).toBe('https://runtime.example.test/api');
+  });
+
+  it('uses VITE_API_BASE_URL as the local development fallback', () => {
+    expect(resolveApiBaseUrl({ API_BASE_URL: '' }, 'http://127.0.0.1:18080/')).toBe(
+      'http://127.0.0.1:18080',
+    );
+  });
+
+  it('falls back to localhost when neither configuration source is set', () => {
+    expect(resolveApiBaseUrl(undefined, undefined)).toBe('http://localhost:8080');
+  });
+});
 
 function jsonResponse(body, status = 200) {
   return {
